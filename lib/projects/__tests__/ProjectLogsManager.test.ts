@@ -1,10 +1,15 @@
 import { ProjectLogsManager } from '../ProjectLogsManager.js';
 import { getProjectConfig } from '../config.js';
 import { ensureProjectExists } from '../ensureProjectExists.js';
-import { fetchProjectComponentsMetadata } from '@hubspot/local-dev-lib/api/projects';
+import {
+  fetchProjectBuilds,
+  fetchProjectComponentsMetadata,
+} from '@hubspot/local-dev-lib/api/projects';
 import { fetchAppMetadataBySourceId } from '@hubspot/local-dev-lib/api/appsDev';
+import { BUILD_STATUS } from '@hubspot/local-dev-lib/enums/build';
 import { getDeployedProjectNodes } from '../localDev/helpers/project.js';
 import { isLegacyProject } from '@hubspot/project-parsing-lib/projects';
+import { commands } from '../../../lang/en.js';
 
 const SUBCOMPONENT_TYPES = {
   APP_ID: 'APP_ID',
@@ -307,6 +312,89 @@ describe('lib/projects/ProjectLogsManager', () => {
       await expect(async () =>
         ProjectLogsManager.init(accountId)
       ).rejects.toThrow(/There was an error fetching project details/);
+    });
+  });
+
+  describe('release-managed project init', () => {
+    const releaseManagedProjectConfig = {
+      projectConfig: {
+        name: projectName,
+        srcDir: 'src',
+        platformVersion: '2026.09',
+      },
+      projectDir: '/test/project',
+    };
+    const latestBuild = {
+      buildId: 12,
+      status: BUILD_STATUS.SUCCESS,
+      platformVersion: 'unstable',
+      subbuildStatuses: [],
+    };
+    const appUid = 'my-app';
+    const fnUid = 'my-app/app.functions/function1';
+
+    beforeEach(() => {
+      (getProjectConfig as Mock).mockReturnValue(releaseManagedProjectConfig);
+      (isLegacyProject as Mock).mockReturnValue(false);
+      (getDeployedProjectNodes as Mock).mockResolvedValue({
+        [appUid]: {
+          componentType: 'APPLICATION',
+          componentDeps: {},
+          metaFilePath: 'src/app/app-hsmeta.json',
+          uid: appUid,
+          config: {},
+          files: {},
+        },
+        [fnUid]: {
+          componentType: 'APP_FUNCTION',
+          componentDeps: { app: appUid },
+          metaFilePath:
+            'src/app/app.functions/function1.functions/function-hsmeta.json',
+          uid: fnUid,
+          config: {},
+          files: {},
+        },
+      });
+      (fetchAppMetadataBySourceId as Mock).mockResolvedValue({
+        data: { id: appId },
+      });
+    });
+
+    it("should read functions from the latest successful build on the build's platform version when there is no deployed build", async () => {
+      (ensureProjectExists as Mock).mockResolvedValue({
+        project: { id: projectId, name: projectName, latestBuild },
+      });
+
+      await ProjectLogsManager.init(accountId);
+
+      expect(getDeployedProjectNodes).toHaveBeenCalledWith(
+        {
+          ...releaseManagedProjectConfig.projectConfig,
+          platformVersion: 'unstable',
+        },
+        accountId,
+        12
+      );
+      expect(ProjectLogsManager.functions).toEqual([
+        { componentName: fnUid, appId, endpoint: undefined },
+      ]);
+    });
+
+    it('should tell the developer to upload when the project has no successful build', async () => {
+      const failedBuild = { ...latestBuild, status: BUILD_STATUS.FAILURE };
+      (ensureProjectExists as Mock).mockResolvedValue({
+        project: { id: projectId, name: projectName, latestBuild: failedBuild },
+      });
+      (fetchProjectBuilds as Mock).mockResolvedValue({
+        data: { results: [failedBuild], paging: {} },
+      });
+
+      await expect(async () =>
+        ProjectLogsManager.init(accountId)
+      ).rejects.toThrow(
+        commands.project.logs.errors.noSuccessfulBuild('unstable')
+      );
+      expect(getDeployedProjectNodes).not.toHaveBeenCalled();
     });
   });
 

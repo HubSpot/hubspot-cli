@@ -44,6 +44,8 @@ const AGENT_HELP_EXIT_CODES =
 const MIGRATION_SUPPORT_CUTOFF_NOTICE =
   'Automated platform version migrations beyond 2026.09 will not be supported.';
 
+const HSACCOUNT_DEPRECATION_NOTICE = `.hsaccount is deprecated. Run ${uiCommandReference('hs account link')} to switch to the new linking model.`;
+
 const SERVERLESS_SUNSET_NOTICE =
   'CMS serverless functions are being sunset. Creating them has ended, editing ends on November 17, 2026, and existing functions stop running on February 1, 2027.';
 const SERVERLESS_CREATION_BLOCKED_NOTICE =
@@ -215,6 +217,7 @@ export const commands = {
           name: 'Set a name for the account in the CLI config (cannot contain spaces)',
           useDefaultName:
             'Use the account name derived from the HubSpot portal name',
+          link: 'Link the authenticated account to the current directory',
         },
         errors: {
           invalidAccountIdProvided: `--account must be a number.`,
@@ -281,7 +284,7 @@ export const commands = {
         },
         accountOverride: (accountOverride: string) =>
           `This project currently has an account override set: "${accountOverride}". Account "${accountOverride}" will continue to act as the default account for this project.`,
-        accountOverrideCommands: `Use ${uiCommandReference('hs account create-override')} to change override accounts, or ${uiCommandReference('hs account remove-override')} to remove the override and use your default account.`,
+        accountOverrideCommands: HSACCOUNT_DEPRECATION_NOTICE,
         examples: {
           default: 'Select a HubSpot account to use as the default account',
           idBased:
@@ -383,6 +386,14 @@ export const commands = {
           newlyAuthenticated: '(just authenticated)',
           mustSelectOne: 'You must select at least one account to link',
           keepAsDefault: 'Keep this as the default?',
+        },
+        promotion: {
+          afterAuth: `${chalk.bold('Tip:')} Run ${uiCommandReference('hs account link')} to link this account to the current directory, or pass ${uiCommandReference('--link')} next time.`,
+          afterCreate: `${chalk.bold('Tip:')} Run ${uiCommandReference('hs account link')} to link the new account to the current directory, or pass ${uiCommandReference('--link')} next time.`,
+          beforeProjectCommand: `${chalk.bold('Tip:')} No accounts are linked to this project directory. Run ${uiCommandReference('hs account link')} to link one.`,
+          afterGetStarted: `${chalk.bold('Tip:')} Run ${uiCommandReference('hs account link')} from the new project directory to use this account there.`,
+          deprecatedConfigNotLinked: `Skipped linking because linked accounts need the global config. Run ${uiCommandReference('hs config migrate')} to migrate, then ${uiCommandReference('hs account link')} to link this directory.`,
+          couldNotLink: `Could not link this directory. Run ${uiCommandReference('hs account link')} to link it manually.`,
         },
       },
       unlink: {
@@ -1760,6 +1771,9 @@ export const commands = {
         cliVersionRequiresStandalone:
           '`--cli-version` requires `--standalone`. Pass `--standalone` to use a specific CLI version.',
       },
+      warnings: {
+        openCodeVersionUnknown: `Could not detect your OpenCode version. On OpenCode 2 or later, the HubSpot MCP server may have been added to ${chalk.bold('opencode.json')} in the current directory instead of your global OpenCode config. If it is missing in other directories, update OpenCode and re-run ${uiCommandReference('hs mcp setup')}.`,
+      },
       spinners: {
         failedToConfigure: 'Failed to configure the HubSpot mcp server.',
         // Claude
@@ -2488,6 +2502,8 @@ export const commands = {
           'Function called on ProjectLogsManager before initialization',
         noDeployedBuild:
           'This project has not been deployed yet. Deploy the project first, then try again.',
+        noSuccessfulBuild: (platformVersion: string) =>
+          `This project has no successful build on platform version ${chalk.bold(platformVersion)} yet. Run ${uiCommandReference('hs project upload')} to build the project, then try again.`,
         generic: 'Error fetching logs',
       },
       logs: {
@@ -2942,7 +2958,7 @@ export const commands = {
     info: {
       describe:
         'Display information about a project, its app, and its components',
-      verboseDescribe: `Display information about a project, its app, and its components\n\nShows the project's platform version, deployed build ID, auto-deploy status, app metadata, and a list of components.\n\nRun ${uiCommandReference('hs project info --json')} to output the result as JSON for scripting.`,
+      verboseDescribe: `Display information about a project, its app, and its components\n\nShows the project's platform version, its deployed build ID and auto-deploy status (or its latest successful build on platform versions that use releases), app metadata, and a list of components.\n\nRun ${uiCommandReference('hs project info --json')} to output the result as JSON for scripting.`,
       project: {
         title: (name: string) => `Project: ${name}`,
         platformVersion: (version: string) => `Platform Version: ${version}`,
@@ -2950,6 +2966,8 @@ export const commands = {
         deployedBuild: (buildId: number) => `Deployed Build: #${buildId}`,
         autoDeploy: (enabled: boolean) =>
           `Auto-deploy: ${enabled ? 'Enabled' : 'Disabled'}`,
+        latestSuccessfulBuild: (buildId: number) =>
+          `Latest Successful Build: #${buildId}`,
       },
       app: {
         title: 'App',
@@ -2974,6 +2992,8 @@ export const commands = {
         projectNotFound: (projectName: string, accountId: number) =>
           `Project "${projectName}" was not found in account ${uiAccountDescription(accountId)}. Make sure the project has been uploaded at least once.`,
         noDeployedBuild: `This project has not been deployed yet.\n\nRun ${uiCommandReference('hs project deploy')} to deploy your project.`,
+        noSuccessfulBuild: (platformVersion: string) =>
+          `This project has no successful build on platform version ${chalk.bold(platformVersion)} yet.\n\nRun ${uiCommandReference('hs project upload')} to build your project.`,
         unsupportedPlatformVersion: (platformVersion: string) =>
           `This command is not supported for platform version ${chalk.bold(platformVersion)}. Please upgrade to 2025.2 or later.`,
       },
@@ -3151,6 +3171,9 @@ export const commands = {
           },
           type: {
             describe: 'Type of sandbox to create (developer or standard)',
+          },
+          link: {
+            describe: 'Link the new sandbox account to the current directory',
           },
         },
         examples: {
@@ -3632,6 +3655,7 @@ export const commands = {
           'Content Hub tier. Options: FREE, STARTER, PROFESSIONAL, ENTERPRISE',
         commerceLevel:
           'Revenue Hub tier. Options: FREE, PROFESSIONAL, ENTERPRISE',
+        link: 'Link the new test account to the current directory',
       },
       example: (configPath: string) =>
         `Create a test account from the config file at ${configPath}`,
@@ -4886,6 +4910,22 @@ export const lib = {
         checking: 'Checking if your deployed build is up to date...',
         upToDate: 'Deployed build is up to date.',
         notUpToDate: `Your project contains undeployed local changes.`,
+        noSuccessfulBuild: (
+          projectName: string,
+          accountIdentifier: string,
+          platformVersion: string
+        ) =>
+          `Your project ${chalk.bold(projectName)} exists in ${accountIdentifier}, but has no successful build on platform version ${chalk.bold(platformVersion)}. Address any build errors your project may have, then run ${uiCommandReference('hs project upload')} to upload and build your project.`,
+        platformVersionMismatch: (
+          localPlatformVersion: string,
+          uploadedPlatformVersion: string,
+          profile?: string
+        ) =>
+          `Your local project is on platform version ${chalk.bold(localPlatformVersion)}, but the project in HubSpot is on ${chalk.bold(uploadedPlatformVersion)}. Run ${uiCommandReference(`hs project upload${profile ? ` --profile ${profile}` : ''}`)} to upload your project on ${chalk.bold(localPlatformVersion)}, then re-run ${uiCommandReference(`hs project dev${profile ? ` --profile ${profile}` : ''}`)} to continue local development.`,
+        checkingLatestBuild: 'Checking if your latest build is up to date...',
+        latestBuildUpToDate: 'Latest build is up to date.',
+        notUploaded:
+          'Your project contains local changes that have not been uploaded.',
         changedFiles: (changed: LocallyChangedComponents) => {
           const sections: string[] = [];
           if (changed.added.length > 0) {
@@ -5001,6 +5041,9 @@ export const lib = {
       endOfLifeTitle: 'End of Life',
       endOfLifeMessage: (currentVersion: string, eolDate: string) =>
         `Version: HubSpot CLI v${currentVersion}\n\nStatus: End of Life (as of ${eolDate})\n\nAction Required: This version is no longer supported. Upgrade immediately to continue receiving updates\n\nReplacement: Run ${uiCommandReference('npm install -g @hubspot/cli@latest')} to upgrade\n\n${uiLink('CLI Support Guidelines', CLI_SUPPORT_GUIDELINES_URL)}`,
+    },
+    hsAccountDeprecation: {
+      warning: HSACCOUNT_DEPRECATION_NOTICE,
     },
   },
   projectProfiles: {
@@ -6244,6 +6287,10 @@ export const lib = {
       `[NOTE] These features are not yet supported for migration but will be available later: ${components}`,
     legacyCrmCardMigrationDocs: () =>
       `For more information on migrating legacy-crm-card components, follow ${uiLink('these docs', 'https://developers.hubspot.com/docs/apps/developer-platform/build-apps/migrate-an-app/migrate-legacy-crm-cards-to-app-cards')}`,
+    unlistedAppOverInstallLimitWarning: (installCount?: number) =>
+      `${installCount === undefined ? 'This app has more installs than the limit' : `This app has ${chalk.bold(installCount)} installs, which exceeds the limit`} for unlisted legacy apps migrating to a project (10 accounts for standard developer portals, 100 for solution partner portals).\n\nAfter migration, this app will be subject to HubSpot's standard installation limits:\n - Private distribution (OAuth): 10 allowlisted accounts\n - Marketplace app, before listing: 25 accounts\n - Marketplace app, after listing: unlimited\n\nIf you do not plan to list this app on the HubSpot Marketplace, we recommend that you don't migrate it. Legacy apps have no install limit and can be installed in more accounts until legacy apps are sunset. ${uiLink('Learn more about installation limits', 'https://developers.hubspot.com/docs/apps/developer-platform/build-apps/manage-apps-in-hubspot#installation-limits')}`,
+    sharedRefreshTokensWarning:
+      'This app uses refresh tokens from more than one user in some accounts. After migrating, every user who authorizes the app in an account will get the same refresh token.',
     sourceContentsMoved: (newLocation: string) =>
       `The contents of your old source directory have been moved to ${newLocation}, move any required files to the new source directory.`,
     projectMigrationWarningTitle: (platformVersion: string) =>
@@ -6290,6 +6337,8 @@ export const lib = {
         ) =>
           `The project is linked to a GitHub repository.  ${uiLink('Visit the project settings page to unlink it', getProjectSettingsUrl(projectName!, accountId)!)}`,
         partOfProjectAlready: `This app is part of a project, run ${uiCommandReference('hs project migrate')} from the project directory to migrate it`,
+        migrationOnHold: (appId: number) =>
+          `Migration is on hold for this app. Contact HubSpot developer support with app ID ${appId}, and we'll unblock it if migrating works for your app`,
         generic: (reasonCode: string) => `Unable to migrate app: ${reasonCode}`,
       },
       noAppsEligible: (accountId: string, reasons: string[]) =>
@@ -6314,6 +6363,10 @@ export const lib = {
       uidForComponent: (componentName: string) =>
         `What UID would you like to use for ${componentName}?`,
       proceed: 'Would you like to proceed?',
+      acknowledgeInstallLimits:
+        'I understand that after migrating, this app will be limited to the installation limits above unless it is listed on the HubSpot Marketplace. Continue?',
+      acknowledgeSharedRefreshTokens:
+        'I understand that after migrating, every user who authorizes this app in an account will get the same refresh token. Continue?',
     },
     spinners: {
       checkingForMigratableComponents:

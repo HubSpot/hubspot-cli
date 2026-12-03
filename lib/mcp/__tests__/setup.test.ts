@@ -467,7 +467,7 @@ describe('lib/mcp/setup', () => {
 
     it('should successfully configure OpenCode when command is available', async () => {
       mockedExecAsync.mockResolvedValueOnce({
-        stdout: 'opencode version 1.0.0',
+        stdout: 'opencode v2.4.3',
         stderr: '',
       });
       mockedExecAsync.mockResolvedValueOnce({ stdout: '', stderr: '' });
@@ -483,7 +483,7 @@ describe('lib/mcp/setup', () => {
       );
       expect(mockedExecAsync).toHaveBeenCalledWith('opencode --version');
       expect(mockedExecAsync).toHaveBeenCalledWith(
-        'opencode mcp add "HubSpotDev" -- test-command --arg1 --arg2 --ai-agent opencode'
+        'opencode mcp add "HubSpotDev" --global -- test-command --arg1 --arg2 --ai-agent opencode'
       );
       expect(mockedSpinniesManager.succeed).toHaveBeenCalledWith(
         'openCodeSpinner',
@@ -495,7 +495,7 @@ describe('lib/mcp/setup', () => {
 
     it('should use default mcp command when none provided', async () => {
       mockedExecAsync.mockResolvedValueOnce({
-        stdout: 'opencode version 1.0.0',
+        stdout: 'opencode v2.4.3',
         stderr: '',
       });
       mockedExecAsync.mockResolvedValueOnce({ stdout: '', stderr: '' });
@@ -504,8 +504,116 @@ describe('lib/mcp/setup', () => {
 
       expect(result).toBe(true);
       expect(mockedExecAsync).toHaveBeenCalledWith(
-        'opencode mcp add "HubSpotDev" -- hs mcp start --ai-agent opencode'
+        'opencode mcp add "HubSpotDev" --global -- hs mcp start --ai-agent opencode'
       );
+    });
+
+    it('should add the global flag on the first v2 release', async () => {
+      mockedExecAsync.mockResolvedValueOnce({
+        stdout: 'opencode v2.0.0',
+        stderr: '',
+      });
+      mockedExecAsync.mockResolvedValueOnce({ stdout: '', stderr: '' });
+
+      const result = await setupOpenCode(mockMcpCommand);
+
+      expect(result).toBe(true);
+      expect(mockedExecAsync).toHaveBeenCalledWith(
+        'opencode mcp add "HubSpotDev" --global -- test-command --arg1 --arg2 --ai-agent opencode'
+      );
+    });
+
+    it('should not add the global flag for OpenCode v1', async () => {
+      mockedExecAsync.mockResolvedValueOnce({
+        stdout: '1.19.6',
+        stderr: '',
+      });
+      mockedExecAsync.mockResolvedValueOnce({ stdout: '', stderr: '' });
+
+      const result = await setupOpenCode(mockMcpCommand);
+
+      expect(result).toBe(true);
+      expect(mockedExecAsync).toHaveBeenCalledWith(
+        'opencode mcp add "HubSpotDev" -- test-command --arg1 --arg2 --ai-agent opencode'
+      );
+      expect(uiLogger.warn).not.toHaveBeenCalled();
+    });
+
+    it('should add the global flag when a banner with an older version precedes the v2 version line', async () => {
+      mockedExecAsync.mockResolvedValueOnce({
+        stdout: 'Migrated from 1.19.6\nopencode v2.4.3\n',
+        stderr: '',
+      });
+      mockedExecAsync.mockResolvedValueOnce({ stdout: '', stderr: '' });
+
+      const result = await setupOpenCode(mockMcpCommand);
+
+      expect(result).toBe(true);
+      expect(mockedExecAsync).toHaveBeenCalledWith(
+        'opencode mcp add "HubSpotDev" --global -- test-command --arg1 --arg2 --ai-agent opencode'
+      );
+      expect(uiLogger.warn).not.toHaveBeenCalled();
+    });
+
+    it('should not add the global flag when a banner with a v2 version precedes the v1 version line', async () => {
+      mockedExecAsync.mockResolvedValueOnce({
+        stdout: 'A new version 2.4.3 is available\n1.19.6\n',
+        stderr: '',
+      });
+      mockedExecAsync.mockResolvedValueOnce({ stdout: '', stderr: '' });
+
+      const result = await setupOpenCode(mockMcpCommand);
+
+      expect(result).toBe(true);
+      expect(mockedExecAsync).toHaveBeenCalledWith(
+        'opencode mcp add "HubSpotDev" -- test-command --arg1 --arg2 --ai-agent opencode'
+      );
+      expect(uiLogger.warn).not.toHaveBeenCalled();
+    });
+
+    it('should not read a version out of text that is not a version line', async () => {
+      mockedExecAsync.mockResolvedValueOnce({
+        stdout: 'A new version 2.4.3 is available',
+        stderr: '',
+      });
+      mockedExecAsync.mockResolvedValueOnce({ stdout: '', stderr: '' });
+
+      const result = await setupOpenCode(mockMcpCommand);
+
+      expect(result).toBe(true);
+      expect(mockedExecAsync).toHaveBeenCalledWith(
+        'opencode mcp add "HubSpotDev" -- test-command --arg1 --arg2 --ai-agent opencode'
+      );
+    });
+
+    it('should warn and skip the global flag when the version cannot be parsed', async () => {
+      mockedExecAsync.mockResolvedValueOnce({
+        stdout: 'opencode dev build',
+        stderr: '',
+      });
+      mockedExecAsync.mockResolvedValueOnce({ stdout: '', stderr: '' });
+
+      const result = await setupOpenCode(mockMcpCommand);
+
+      expect(result).toBe(true);
+      expect(mockedExecAsync).toHaveBeenCalledWith(
+        'opencode mcp add "HubSpotDev" -- test-command --arg1 --arg2 --ai-agent opencode'
+      );
+      expect(uiLogger.warn).toHaveBeenCalledWith(
+        commands.mcp.setup.warnings.openCodeVersionUnknown
+      );
+    });
+
+    it('should not warn about the version when it is v2', async () => {
+      mockedExecAsync.mockResolvedValueOnce({
+        stdout: 'opencode v2.4.3',
+        stderr: '',
+      });
+      mockedExecAsync.mockResolvedValueOnce({ stdout: '', stderr: '' });
+
+      await setupOpenCode(mockMcpCommand);
+
+      expect(uiLogger.warn).not.toHaveBeenCalled();
     });
 
     it('should handle opencode command not found', async () => {
@@ -530,7 +638,7 @@ describe('lib/mcp/setup', () => {
         env: { HUBSPOT_MCP_STANDALONE: 'true' },
       };
       mockedExecAsync.mockResolvedValueOnce({
-        stdout: 'opencode version 1.0.0',
+        stdout: 'opencode v2.4.3',
         stderr: '',
       });
       mockedExecAsync.mockResolvedValueOnce({ stdout: '', stderr: '' });
@@ -539,7 +647,7 @@ describe('lib/mcp/setup', () => {
 
       expect(result).toBe(true);
       expect(mockedExecAsync).toHaveBeenCalledWith(
-        'opencode mcp add "HubSpotDev" --env HUBSPOT_MCP_STANDALONE="true" -- test-command --arg1 --ai-agent opencode'
+        'opencode mcp add "HubSpotDev" --global --env HUBSPOT_MCP_STANDALONE="true" -- test-command --arg1 --ai-agent opencode'
       );
     });
 

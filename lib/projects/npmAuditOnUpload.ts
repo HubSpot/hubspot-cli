@@ -1,5 +1,5 @@
 import path from 'path';
-import { runNpmAuditJson } from '@hubspot/ui-extensions-dev-server';
+import { runNpmAuditJson } from '@hubspot/ui-extensions-build';
 import type { ParsedPackageJson } from '@hubspot/project-parsing-lib/workspaces';
 import { lib } from '../../lang/en.js';
 import { uiLogger } from '../ui/logger.js';

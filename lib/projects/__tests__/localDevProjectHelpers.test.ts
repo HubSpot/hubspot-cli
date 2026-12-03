@@ -3,8 +3,13 @@ import fs from 'fs-extra';
 import os from 'os';
 import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { Mock } from 'vitest';
-import { downloadProject } from '@hubspot/local-dev-lib/api/projects';
+import {
+  downloadProject,
+  fetchProjectBuilds,
+} from '@hubspot/local-dev-lib/api/projects';
 import { extractZipArchive } from '@hubspot/local-dev-lib/archive';
+import { BUILD_STATUS } from '@hubspot/local-dev-lib/enums/build';
+import { Project } from '@hubspot/local-dev-lib/types/Project';
 import { isDeepEqual } from '@hubspot/local-dev-lib/isDeepEqual';
 import {
   translate,
@@ -14,7 +19,15 @@ import {
   type LocallyChangedComponents,
   type ProjectConfig,
 } from '../../../types/Projects.js';
-import { getLocallyChangedComponents } from '../localDev/helpers/project.js';
+import {
+  compareLocalProjectToDeployed,
+  getBuildToCompare,
+  getLocallyChangedComponents,
+} from '../localDev/helpers/project.js';
+import SpinniesManager from '../../ui/SpinniesManager.js';
+import { uiAccountDescription } from '../../ui/index.js';
+import { EXIT_CODES } from '../../enums/exitCodes.js';
+import { lib } from '../../../lang/en.js';
 
 const emptyChanged: LocallyChangedComponents = {
   added: [],
@@ -29,6 +42,15 @@ vi.mock('@hubspot/project-parsing-lib/translate');
 vi.mock('@hubspot/local-dev-lib/isDeepEqual');
 vi.mock('fs-extra');
 vi.mock('../../utils/isDeepEqual.js');
+vi.mock('../../ui/SpinniesManager.js');
+vi.mock('@hubspot/local-dev-lib/config', async importOriginal => {
+  const actual =
+    await importOriginal<typeof import('@hubspot/local-dev-lib/config')>();
+  return {
+    ...actual,
+    getConfigAccountIfExists: vi.fn().mockReturnValue(undefined),
+  };
+});
 
 describe('getLocallyChangedComponents', () => {
   const mockProjectName = 'test-project';
@@ -401,5 +423,218 @@ describe('getLocallyChangedComponents', () => {
         expect.anything()
       );
     });
+  });
+});
+
+describe('getBuildToCompare', () => {
+  const accountId = 123456;
+
+  it('should compare against the deployed build when the project does not use release management', async () => {
+    const project = {
+      name: 'test-project',
+      deployedBuild: { buildId: 3, platformVersion: '2026.09' },
+      latestBuild: {
+        buildId: 4,
+        status: BUILD_STATUS.SUCCESS,
+        platformVersion: '2026.09',
+      },
+    } as unknown as Project;
+
+    await expect(
+      getBuildToCompare(accountId, project, '2026.09')
+    ).resolves.toEqual({
+      buildId: 3,
+      platformVersion: '2026.09',
+      isReleaseManaged: false,
+    });
+    expect(fetchProjectBuilds).not.toHaveBeenCalled();
+  });
+
+  it('should compare against the latest successful build when the project uses release management', async () => {
+    const project = {
+      name: 'test-project',
+      deployedBuild: { buildId: 2, platformVersion: '2026.09' },
+      latestBuild: {
+        buildId: 6,
+        status: BUILD_STATUS.SUCCESS,
+        platformVersion: 'unstable',
+      },
+    } as unknown as Project;
+
+    await expect(
+      getBuildToCompare(accountId, project, 'unstable')
+    ).resolves.toEqual({
+      buildId: 6,
+      platformVersion: 'unstable',
+      isReleaseManaged: true,
+    });
+  });
+
+  it('should report no build when the project has no successful build on release management', async () => {
+    const failedBuild = {
+      buildId: 6,
+      status: BUILD_STATUS.FAILURE,
+      platformVersion: 'unstable',
+    };
+    (fetchProjectBuilds as Mock).mockResolvedValue({
+      data: {
+        results: [
+          failedBuild,
+          {
+            buildId: 2,
+            status: BUILD_STATUS.SUCCESS,
+            platformVersion: '2026.09',
+          },
+        ],
+        paging: {},
+      },
+    });
+    const project = {
+      name: 'test-project',
+      latestBuild: failedBuild,
+    } as unknown as Project;
+
+    await expect(
+      getBuildToCompare(accountId, project, 'unstable')
+    ).resolves.toEqual({
+      buildId: undefined,
+      platformVersion: 'unstable',
+      isReleaseManaged: true,
+    });
+  });
+});
+
+describe('compareLocalProjectToDeployed', () => {
+  const accountId = 123456;
+  const exit = vi.fn();
+  const messages = lib.localDevHelpers.project.compareLocalProjectToDeployed;
+  const localNode: IntermediateRepresentationNodeLocalDev = {
+    uid: 'component1',
+    componentType: 'APP',
+    localDev: {
+      componentRoot: '/local/path',
+      componentConfigPath: '/local/path/config.json',
+      configUpdatedSinceLastUpload: false,
+      removed: false,
+      parsingErrors: [],
+    },
+    componentDeps: {},
+    metaFilePath: 'app-hsmeta.json',
+    config: { name: 'Component 1' },
+    files: [],
+  };
+  const localProjectNodes = { component1: localNode };
+
+  function projectConfig(platformVersion: string): ProjectConfig {
+    return { name: 'test-project', srcDir: 'src', platformVersion };
+  }
+
+  beforeEach(() => {
+    (fs.mkdtemp as unknown as Mock).mockResolvedValue('/tmp/test-temp-dir');
+    (fs.pathExists as Mock).mockResolvedValue(true);
+    (fs.readJson as Mock).mockResolvedValue({ srcDir: 'src' });
+    (fs.remove as Mock).mockResolvedValue(undefined);
+    (downloadProject as Mock).mockResolvedValue({
+      data: Buffer.from('fake-zip-data'),
+    });
+    (extractZipArchive as Mock).mockResolvedValue(undefined);
+    (translate as Mock).mockResolvedValue({
+      intermediateRepresentation: {
+        intermediateNodesIndexedByUid: localProjectNodes,
+        profileData: undefined,
+      },
+      skippedHsMetaFiles: [],
+    });
+    (isDeepEqual as Mock).mockReturnValue(true);
+  });
+
+  it('should tell the developer to upload when a release-managed project has no successful build', async () => {
+    await compareLocalProjectToDeployed(
+      projectConfig('unstable'),
+      accountId,
+      { platformVersion: 'unstable', isReleaseManaged: true },
+      localProjectNodes,
+      exit
+    );
+
+    expect(mockUiLogger.error).toHaveBeenCalledWith(
+      messages.noSuccessfulBuild(
+        'test-project',
+        uiAccountDescription(accountId),
+        'unstable'
+      )
+    );
+    expect(exit).toHaveBeenCalledWith(EXIT_CODES.SUCCESS);
+    expect(downloadProject).not.toHaveBeenCalled();
+  });
+
+  it('should keep the deployed build message when a project without release management has no deployed build', async () => {
+    await compareLocalProjectToDeployed(
+      projectConfig('2026.09'),
+      accountId,
+      { isReleaseManaged: false },
+      localProjectNodes,
+      exit
+    );
+
+    expect(mockUiLogger.error).toHaveBeenCalledWith(
+      messages.noDeployedBuild('test-project', uiAccountDescription(accountId))
+    );
+    expect(exit).toHaveBeenCalledWith(EXIT_CODES.SUCCESS);
+  });
+
+  it('should tell the developer to upload first when the local platform version moved onto release management', async () => {
+    await compareLocalProjectToDeployed(
+      projectConfig('unstable'),
+      accountId,
+      { buildId: 2, platformVersion: '2026.09', isReleaseManaged: false },
+      localProjectNodes,
+      exit,
+      'qa'
+    );
+
+    expect(mockUiLogger.error).toHaveBeenCalledWith(
+      messages.platformVersionMismatch('unstable', '2026.09', 'qa')
+    );
+    expect(exit).toHaveBeenCalledWith(EXIT_CODES.SUCCESS);
+    expect(downloadProject).not.toHaveBeenCalled();
+  });
+
+  it('should still compare when neither platform version uses release management', async () => {
+    await compareLocalProjectToDeployed(
+      projectConfig('2026.09'),
+      accountId,
+      { buildId: 2, platformVersion: '2026.03', isReleaseManaged: false },
+      localProjectNodes,
+      exit
+    );
+
+    expect(downloadProject).toHaveBeenCalledWith(accountId, 'test-project', 2);
+    expect(SpinniesManager.succeed).toHaveBeenCalledWith(
+      'compareLocalProjectToDeployed',
+      { text: messages.upToDate }
+    );
+    expect(exit).not.toHaveBeenCalled();
+  });
+
+  it('should compare against the latest build of a release-managed project', async () => {
+    await compareLocalProjectToDeployed(
+      projectConfig('unstable'),
+      accountId,
+      { buildId: 6, platformVersion: 'unstable', isReleaseManaged: true },
+      localProjectNodes,
+      exit
+    );
+
+    expect(downloadProject).toHaveBeenCalledWith(accountId, 'test-project', 6);
+    expect(SpinniesManager.add).toHaveBeenCalledWith(
+      'compareLocalProjectToDeployed',
+      { text: messages.checkingLatestBuild }
+    );
+    expect(SpinniesManager.succeed).toHaveBeenCalledWith(
+      'compareLocalProjectToDeployed',
+      { text: messages.latestBuildUpToDate }
+    );
+    expect(exit).not.toHaveBeenCalled();
   });
 });

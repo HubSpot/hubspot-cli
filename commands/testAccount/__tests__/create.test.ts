@@ -1,4 +1,5 @@
 import yargs, { Argv } from 'yargs';
+import * as configLib from '@hubspot/local-dev-lib/config';
 import {
   addAccountOptions,
   addConfigOptions,
@@ -11,8 +12,41 @@ import {
   ACCOUNT_LEVEL_CHOICES,
   ACCOUNT_LEVELS,
 } from '../../../lib/constants.js';
+import * as buildAccountLib from '../../../lib/buildAccount.js';
+import * as createConfigPromptLib from '../../../lib/prompts/createDeveloperTestAccountConfigPrompt.js';
+import {
+  LINK_HINTS,
+  linkAccountOrLogHint,
+} from '../../../lib/link/linkUtils.js';
+import { EXIT_CODES } from '../../../lib/enums/exitCodes.js';
 
+vi.mock('@hubspot/local-dev-lib/config');
 vi.mock('../../../lib/commonOpts');
+vi.mock('../../../lib/buildAccount.js');
+vi.mock('../../../lib/prompts/createDeveloperTestAccountConfigPrompt.js');
+vi.mock('../../../lib/errorHandlers/index.js');
+vi.mock('../../../lib/ui/SpinniesManager.js');
+vi.mock('../../../lib/link/linkUtils.js', async importOriginal => {
+  const actual =
+    await importOriginal<typeof import('../../../lib/link/linkUtils.js')>();
+  return { ...actual, linkAccountOrLogHint: vi.fn() };
+});
+
+const mockedLinkAccountOrLogHint = vi.mocked(linkAccountOrLogHint);
+const getConfigAccountEnvironmentSpy = vi.spyOn(
+  configLib,
+  'getConfigAccountEnvironment'
+);
+const createDeveloperTestAccountV2Spy = vi.spyOn(
+  buildAccountLib,
+  'createDeveloperTestAccountV2'
+);
+const saveAccountToConfigSpy = vi.spyOn(buildAccountLib, 'saveAccountToConfig');
+const createDeveloperTestAccountConfigPromptSpy = vi.spyOn(
+  createConfigPromptLib,
+  'createDeveloperTestAccountConfigPrompt'
+);
+const processExitSpy = vi.spyOn(process, 'exit');
 
 describe('commands/testAccount/create', () => {
   const yargsMock = yargs as Argv;
@@ -37,6 +71,11 @@ describe('commands/testAccount/create', () => {
 
       expect(addTestingOptions).toHaveBeenCalledTimes(1);
       expect(addTestingOptions).toHaveBeenCalledWith(yargsMock);
+
+      expect(yargsMock.option).toHaveBeenCalledWith('link', {
+        type: 'boolean',
+        description: 'Link the new test account to the current directory',
+      });
 
       expect(addAccountOptions).toHaveBeenCalledTimes(1);
       expect(addAccountOptions).toHaveBeenCalledWith(yargsMock);
@@ -142,6 +181,97 @@ describe('commands/testAccount/create', () => {
           'Create from config file (mutually exclusive with other flags)',
         ],
       ]);
+    });
+  });
+
+  describe('handler', () => {
+    const NEW_ACCOUNT_ID = 987654;
+    const TEST_ACCOUNT_NAME = 'MyTestAccount';
+
+    type HandlerArgs = Parameters<typeof testAccountCreateCommand.handler>[0];
+
+    const mockArgs = {
+      derivedAccountId: 123456,
+      name: TEST_ACCOUNT_NAME,
+      _: ['test-account', 'create'],
+      $0: 'hs',
+    } as unknown as HandlerArgs;
+
+    beforeEach(() => {
+      // @ts-expect-error Mock implementation doesn't match the real signature
+      processExitSpy.mockImplementation(() => {});
+      getConfigAccountEnvironmentSpy.mockReturnValue('prod');
+      createDeveloperTestAccountConfigPromptSpy.mockResolvedValue({
+        accountName: TEST_ACCOUNT_NAME,
+        description: 'A test account',
+        marketingLevel: ACCOUNT_LEVELS.ENTERPRISE,
+        opsLevel: ACCOUNT_LEVELS.ENTERPRISE,
+        serviceLevel: ACCOUNT_LEVELS.ENTERPRISE,
+        salesLevel: ACCOUNT_LEVELS.ENTERPRISE,
+        contentLevel: ACCOUNT_LEVELS.ENTERPRISE,
+        commerceLevel: ACCOUNT_LEVELS.ENTERPRISE,
+      });
+      createDeveloperTestAccountV2Spy.mockResolvedValue({
+        accountName: TEST_ACCOUNT_NAME,
+        accountId: NEW_ACCOUNT_ID,
+        personalAccessKey: 'test-key',
+      } as Awaited<
+        ReturnType<typeof buildAccountLib.createDeveloperTestAccountV2>
+      >);
+      saveAccountToConfigSpy.mockResolvedValue(TEST_ACCOUNT_NAME);
+    });
+
+    it('should pass the new test account id to the link handler after saving it to the config', async () => {
+      await testAccountCreateCommand.handler(mockArgs);
+
+      expect(saveAccountToConfigSpy).toHaveBeenCalled();
+      expect(mockedLinkAccountOrLogHint).toHaveBeenCalledWith({
+        accountId: NEW_ACCOUNT_ID,
+        link: undefined,
+        hint: LINK_HINTS.AFTER_CREATE,
+      });
+      expect(processExitSpy).toHaveBeenCalledWith(EXIT_CODES.SUCCESS);
+    });
+
+    it('should pass the link option to the link handler', async () => {
+      await testAccountCreateCommand.handler({
+        ...mockArgs,
+        link: true,
+      } as unknown as HandlerArgs);
+
+      expect(mockedLinkAccountOrLogHint).toHaveBeenCalledWith({
+        accountId: NEW_ACCOUNT_ID,
+        link: true,
+        hint: LINK_HINTS.AFTER_CREATE,
+      });
+    });
+
+    it('should not call the link handler when output is formatted as JSON', async () => {
+      await testAccountCreateCommand.handler({
+        ...mockArgs,
+        formatOutputAsJson: true,
+      } as unknown as HandlerArgs);
+
+      expect(saveAccountToConfigSpy).not.toHaveBeenCalled();
+      expect(mockedLinkAccountOrLogHint).not.toHaveBeenCalled();
+    });
+
+    it('should not call the link handler when creating the test account fails', async () => {
+      createDeveloperTestAccountV2Spy.mockRejectedValue(new Error('failed'));
+
+      await testAccountCreateCommand.handler(mockArgs);
+
+      expect(mockedLinkAccountOrLogHint).not.toHaveBeenCalled();
+      expect(processExitSpy).toHaveBeenCalledWith(EXIT_CODES.ERROR);
+    });
+
+    it('should not call the link handler when saving the account to the config fails', async () => {
+      saveAccountToConfigSpy.mockRejectedValue(new Error('failed'));
+
+      await testAccountCreateCommand.handler(mockArgs);
+
+      expect(mockedLinkAccountOrLogHint).not.toHaveBeenCalled();
+      expect(processExitSpy).toHaveBeenCalledWith(EXIT_CODES.ERROR);
     });
   });
 });

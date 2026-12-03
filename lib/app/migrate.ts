@@ -8,6 +8,7 @@ import { UNMIGRATABLE_REASONS } from '@hubspot/local-dev-lib/constants/projects'
 import { mapToUserFacingType } from '@hubspot/project-parsing-lib/transform';
 import { AUTO_GENERATED_COMPONENT_TYPES } from '@hubspot/project-parsing-lib/constants';
 import { MIGRATION_STATUS } from '@hubspot/local-dev-lib/types/Migration';
+import { isSpecifiedError } from '@hubspot/local-dev-lib/errors/index';
 import {
   downloadProject,
   fetchProjectComponentsMetadata,
@@ -34,6 +35,7 @@ import {
   CLI_UNMIGRATABLE_REASONS,
   continueAppMigration,
   initializeAppMigration,
+  MIGRATION_WARNING_TYPES,
   isMigrationStatus,
   listAppsForMigration,
   MigrationApp,
@@ -41,6 +43,8 @@ import {
   UnmigratableApp,
   MigrationFailed,
   MigrationStatus,
+  MigrationWarning,
+  MigrationWarningType,
 } from '../../api/migrate.js';
 import { lib } from '../../lang/en.js';
 import {
@@ -71,7 +75,8 @@ export type MigrateAppArgs = CommonArgs &
 export function getUnmigratableReason(
   reasonCode: string,
   projectName: string | undefined,
-  accountId: number
+  accountId: number,
+  appId: number
 ): string {
   switch (reasonCode) {
     case UNMIGRATABLE_REASONS.UP_TO_DATE:
@@ -87,6 +92,9 @@ export function getUnmigratableReason(
       );
     case CLI_UNMIGRATABLE_REASONS.PART_OF_PROJECT_ALREADY:
       return lib.migrate.errors.unmigratableReasons.partOfProjectAlready;
+    case CLI_UNMIGRATABLE_REASONS.PORTAL_LEVEL_APP_WITH_HACKY_USER_LEVEL_BEHAVIOR:
+    case CLI_UNMIGRATABLE_REASONS.USER_LEVEL_FIRST_PARTY_APP_CALLING_PORTAL_LEVEL_ENDPOINTS:
+      return lib.migrate.errors.unmigratableReasons.migrationOnHold(appId);
     default:
       return lib.migrate.errors.unmigratableReasons.generic(reasonCode);
   }
@@ -190,7 +198,7 @@ export async function validateMigrationApps(
   if (allApps.length === 0 || !allApps.some(app => app.isMigratable)) {
     const reasons = unmigratableApps.map(
       app =>
-        `${chalk.bold(app.appName)}: ${getUnmigratableReason(app.unmigratableReason, app.projectName, derivedAccountId)}`
+        `${chalk.bold(app.appName)}: ${getUnmigratableReason(app.unmigratableReason, app.projectName, derivedAccountId, app.appId)}`
     );
 
     throw new Error(
@@ -225,7 +233,8 @@ export async function promptForAppToMigrate(
       : getUnmigratableReason(
           app.unmigratableReason,
           app.projectName,
-          derivedAccountId
+          derivedAccountId,
+          app.appId
         ),
   }));
 
@@ -246,7 +255,11 @@ export async function selectAppToMigrate(
   allApps: MigrationApp[],
   derivedAccountId: number,
   appId?: number
-): Promise<{ proceed: boolean; appIdToMigrate?: number }> {
+): Promise<{
+  proceed: boolean;
+  appIdToMigrate?: number;
+  acknowledgedWarnings: MigrationWarningType[];
+}> {
   if (
     appId &&
     !allApps.some(app => {
@@ -314,13 +327,74 @@ export async function selectAppToMigrate(
 
   uiLogger.log('');
 
+  const warnings = (selectedApp?.migrationWarnings ?? []).filter(
+    isKnownWarning
+  );
+
+  if (warnings.length > 0) {
+    const acknowledgedWarnings = await confirmWarnings(warnings);
+    return {
+      proceed: acknowledgedWarnings !== undefined,
+      appIdToMigrate,
+      acknowledgedWarnings: acknowledgedWarnings ?? [],
+    };
+  }
+
   const proceed = await confirmPrompt(lib.migrate.prompt.proceed, {
     defaultAnswer: false,
   });
   return {
     proceed,
     appIdToMigrate,
+    acknowledgedWarnings: [],
   };
+}
+
+function isKnownWarning(warning: MigrationWarning): boolean {
+  return warning.type in MIGRATION_WARNING_TYPES;
+}
+
+async function confirmWarning(warning: MigrationWarning): Promise<boolean> {
+  if (
+    warning.type ===
+    MIGRATION_WARNING_TYPES.UNLISTED_APP_OVER_PRIVATE_INSTALL_LIMIT
+  ) {
+    uiLogger.warn(
+      lib.migrate.unlistedAppOverInstallLimitWarning(warning.installCount)
+    );
+    uiLogger.log('');
+    return confirmPrompt(lib.migrate.prompt.acknowledgeInstallLimits, {
+      defaultAnswer: false,
+    });
+  }
+
+  if (
+    warning.type ===
+    MIGRATION_WARNING_TYPES.PORTAL_LEVEL_APP_WITH_HACKY_USER_LEVEL_BEHAVIOR
+  ) {
+    uiLogger.warn(lib.migrate.sharedRefreshTokensWarning);
+    uiLogger.log('');
+    return confirmPrompt(lib.migrate.prompt.acknowledgeSharedRefreshTokens, {
+      defaultAnswer: false,
+    });
+  }
+
+  return false;
+}
+
+async function confirmWarnings(
+  warnings: MigrationWarning[]
+): Promise<MigrationWarningType[] | undefined> {
+  const acknowledgedWarnings: MigrationWarningType[] = [];
+
+  for (const warning of warnings) {
+    if (!(await confirmWarning(warning))) {
+      return;
+    }
+    acknowledgedWarnings.push(warning.type);
+  }
+
+  return acknowledgedWarnings;
 }
 
 export async function handleMigrationSetup(
@@ -331,6 +405,7 @@ export async function handleMigrationSetup(
   appIdToMigrate?: number | undefined;
   projectName?: string;
   projectDest?: string;
+  acknowledgedWarnings?: MigrationWarningType[];
 }> {
   SpinniesManager.add('checkingForMigratableComponents', {
     text: lib.migrate.spinners.checkingForMigratableComponents,
@@ -354,11 +429,8 @@ export async function handleMigrationSetup(
 
   const allApps = [...migratableApps, ...unmigratableApps];
 
-  const { proceed, appIdToMigrate } = await selectAppToMigrate(
-    allApps,
-    derivedAccountId,
-    appId
-  );
+  const { proceed, appIdToMigrate, acknowledgedWarnings } =
+    await selectAppToMigrate(allApps, derivedAccountId, appId);
 
   if (!proceed) {
     return {};
@@ -370,6 +442,7 @@ export async function handleMigrationSetup(
       appIdToMigrate,
       projectName: projectConfig.projectConfig.name,
       projectDest: projectConfig.projectDir,
+      acknowledgedWarnings,
     };
   }
 
@@ -407,13 +480,67 @@ export async function handleMigrationSetup(
       defaultAnswer: path.resolve(getCwd(), sanitizeFileName(projectName)),
     }));
 
-  return { appIdToMigrate, projectName, projectDest };
+  return {
+    appIdToMigrate,
+    projectName,
+    projectDest,
+    acknowledgedWarnings,
+  };
+}
+
+const INSTALL_LIMIT_WARNING: MigrationWarningType =
+  'UNLISTED_APP_OVER_PRIVATE_INSTALL_LIMIT';
+
+function isInstallLimitAcknowledgmentRequiredError(error: unknown): boolean {
+  return (
+    isSpecifiedError(error, { statusCode: 400 }) &&
+    error.message.includes(
+      MIGRATION_WARNING_TYPES.UNLISTED_APP_OVER_PRIVATE_INSTALL_LIMIT
+    )
+  );
+}
+
+async function initializeMigration(
+  derivedAccountId: number,
+  appId: number,
+  platformVersion: string,
+  acknowledgedWarnings: MigrationWarningType[]
+): Promise<number | undefined> {
+  try {
+    const { data } = await initializeAppMigration(
+      derivedAccountId,
+      appId,
+      platformVersion,
+      acknowledgedWarnings
+    );
+    return data.migrationId;
+  } catch (error) {
+    if (
+      acknowledgedWarnings.includes(INSTALL_LIMIT_WARNING) ||
+      !isInstallLimitAcknowledgmentRequiredError(error)
+    ) {
+      throw error;
+    }
+  }
+
+  SpinniesManager.remove('beginningMigration');
+  if (!(await confirmWarning({ type: INSTALL_LIMIT_WARNING }))) {
+    return;
+  }
+  SpinniesManager.add('beginningMigration', {
+    text: lib.migrate.spinners.beginningMigration,
+  });
+  return initializeMigration(derivedAccountId, appId, platformVersion, [
+    ...acknowledgedWarnings,
+    INSTALL_LIMIT_WARNING,
+  ]);
 }
 
 export async function beginAppMigration(
   derivedAccountId: number,
   appId: number,
-  platformVersion: string
+  platformVersion: string,
+  acknowledgedWarnings: MigrationWarningType[] = []
 ): Promise<
   | {
       migrationId: number;
@@ -427,12 +554,16 @@ export async function beginAppMigration(
 
   const uidMap: Record<string, string> = {};
 
-  const { data } = await initializeAppMigration(
+  const migrationId = await initializeMigration(
     derivedAccountId,
     appId,
-    platformVersion
+    platformVersion,
+    acknowledgedWarnings
   );
-  const { migrationId } = data;
+
+  if (migrationId === undefined) {
+    return;
+  }
 
   let pollResponse: MigrationStatus;
   try {
@@ -691,7 +822,7 @@ export async function migrateApp(
     }
   }
 
-  const { appIdToMigrate, projectName, projectDest } =
+  const { appIdToMigrate, projectName, projectDest, acknowledgedWarnings } =
     await handleMigrationSetup(derivedAccountId, options, projectConfig);
 
   if (!appIdToMigrate || !projectName || !projectDest) {
@@ -701,7 +832,8 @@ export async function migrateApp(
   const migrationInProgress = await beginAppMigration(
     derivedAccountId,
     appIdToMigrate,
-    options.platformVersion
+    options.platformVersion,
+    acknowledgedWarnings
   );
 
   if (!migrationInProgress) {

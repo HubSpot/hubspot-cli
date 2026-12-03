@@ -20,6 +20,7 @@ import { performChecks } from '../lib/middleware/yargsChecksMiddleware.js';
 import { setRequestHeaders } from '../lib/middleware/requestMiddleware.js';
 import { checkFireAlarms } from '../lib/middleware/fireAlarmMiddleware.js';
 import { checkDeprecationWarning } from '../lib/middleware/deprecationWarningMiddleware.js';
+import { checkHsAccountDeprecationWarning } from '../lib/middleware/hsAccountDeprecationMiddleware.js';
 import { handleDisableUsageTracking } from '../lib/middleware/usageTrackingMiddleware.js';
 
 import initCommand from '../commands/init.js';
@@ -100,6 +101,7 @@ const argv = rootYargs
     validateConfigMiddleware,
     autoUpdateCLI,
     checkDeprecationWarning,
+    checkHsAccountDeprecationWarning,
     checkAndWarnGitInclusionMiddleware,
     validateAccountOptions,
     checkFireAlarms,

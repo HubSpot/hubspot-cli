@@ -1,6 +1,6 @@
 import { requestPorts } from '@hubspot/local-dev-lib/portManager';
 import { logger } from '@hubspot/local-dev-lib/logger';
-import { DevModeUnifiedInterface as UIEDevModeInterface } from '@hubspot/ui-extensions-dev-server';
+import { DevModeInterface as UIEDevModeInterface } from '@hubspot/ui-extensions-dev-server';
 
 import LocalDevState from './LocalDevState.js';
 import {
@@ -29,6 +29,7 @@ class UIExtensionsDevModeInterface {
         api: getHubSpotApiOrigin(this.localDevState.env),
         web: getHubSpotWebsiteOrigin(this.localDevState.env),
       },
+      setActiveApp: async () => {},
     });
   }
 

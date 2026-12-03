@@ -20,6 +20,7 @@ import open from 'open';
 import { renderInteractive } from '../../ui/render.js';
 import { getGetStartedFlow } from '../../ui/components/getStarted/GetStartedFlow.js';
 import { showMcpPromotionNudge } from '../../lib/mcp/promotion.js';
+import { logLinkHintForNewProject } from '../../lib/link/linkUtils.js';
 import { handleProjectUpload } from '../../lib/projects/upload.js';
 import { fetchPublicAppsForPortal } from '@hubspot/local-dev-lib/api/appsDev';
 
@@ -29,6 +30,11 @@ vi.mock('../../lib/projects/config');
 vi.mock('../../lib/errorHandlers');
 vi.mock('@hubspot/local-dev-lib/github');
 vi.mock('../../lib/mcp/promotion.js');
+vi.mock('../../lib/link/linkUtils.js', async importOriginal => {
+  const actual =
+    await importOriginal<typeof import('../../lib/link/linkUtils.js')>();
+  return { ...actual, logLinkHintForNewProject: vi.fn() };
+});
 vi.mock('../../lib/dependencyManagement');
 vi.mock('../../lib/projects/upload.js');
 vi.mock('../../lib/projects/pollProjectBuildAndDeploy.js');
@@ -279,6 +285,92 @@ describe('commands/get-started', () => {
         await getStartedCommand.handler(mockArgs);
 
         expect(mockedShowMcpPromotionNudge).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('link promotion', () => {
+      const mockedLogLinkHintForNewProject = vi.mocked(
+        logLinkHintForNewProject
+      );
+      const mockedHandleProjectUpload = vi.mocked(handleProjectUpload);
+      const mockedFetchPublicAppsForPortal = vi.mocked(
+        fetchPublicAppsForPortal
+      );
+
+      let originalBrowser: string | undefined;
+
+      beforeEach(() => {
+        originalBrowser = process.env.BROWSER;
+        vi.mocked(promptUser).mockReset();
+        mockedHandleProjectUpload.mockReset();
+        mockedFetchPublicAppsForPortal.mockReset();
+        vi.mocked(getProjectConfig)
+          .mockReset()
+          .mockImplementationOnce(() => {
+            throw new Error('Not in a project');
+          })
+          .mockReturnValue({
+            projectConfig: {
+              name: 'test-project',
+              srcDir: 'src',
+              platformVersion: '2026.03',
+            },
+            projectDir: '/path/to/project',
+          });
+      });
+
+      afterEach(() => {
+        if (originalBrowser === undefined) {
+          Reflect.deleteProperty(process.env, 'BROWSER');
+          return;
+        }
+        process.env.BROWSER = originalBrowser;
+      });
+
+      it('should log the link hint for the new project directory when the user skips the upload', async () => {
+        (promptUser as MockedFunction<typeof promptUser>)
+          .mockResolvedValueOnce({ default: GET_STARTED_OPTIONS.APP })
+          .mockResolvedValueOnce({ shouldUpload: false });
+
+        await getStartedCommand.handler(mockArgs);
+
+        expect(mockedLogLinkHintForNewProject).toHaveBeenCalledWith(
+          expect.stringContaining('test-destination')
+        );
+      });
+
+      it('should log the link hint for the new project directory after a successful upload', async () => {
+        process.env.BROWSER = 'none';
+
+        (promptUser as MockedFunction<typeof promptUser>)
+          .mockResolvedValueOnce({ default: GET_STARTED_OPTIONS.APP })
+          .mockResolvedValueOnce({ shouldUpload: true });
+        mockedHandleProjectUpload.mockResolvedValueOnce({
+          result: { isAutoDeployEnabled: false },
+          uploadError: null,
+        });
+        mockedFetchPublicAppsForPortal.mockResolvedValueOnce({
+          data: { results: [{ id: 1, createdAt: Date.now() }] },
+        } as Awaited<ReturnType<typeof fetchPublicAppsForPortal>>);
+
+        await getStartedCommand.handler(mockArgs);
+
+        expect(mockedLogLinkHintForNewProject).toHaveBeenCalledTimes(1);
+        expect(mockedLogLinkHintForNewProject).toHaveBeenCalledWith(
+          expect.stringContaining('test-destination')
+        );
+      });
+
+      it('should not log the link hint for the CMS flow', async () => {
+        (promptUser as MockedFunction<typeof promptUser>).mockResolvedValueOnce(
+          {
+            default: GET_STARTED_OPTIONS.CMS,
+          }
+        );
+
+        await getStartedCommand.handler(mockArgs);
+
+        expect(mockedLogLinkHintForNewProject).not.toHaveBeenCalled();
       });
     });
   });

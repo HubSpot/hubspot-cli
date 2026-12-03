@@ -47,6 +47,7 @@ import { openLink } from '../lib/links.js';
 import { runGetStartedV2 } from '../lib/getStarted/getStartedV2.js';
 import { isLegacyProject } from '@hubspot/project-parsing-lib/projects';
 import { showMcpPromotionNudge } from '../lib/mcp/promotion.js';
+import { logLinkHintForNewProject } from '../lib/link/linkUtils.js';
 
 const command = 'get-started';
 const describe = commands.getStarted.describe;
@@ -400,10 +401,13 @@ async function handler(
         return exit(EXIT_CODES.ERROR);
       }
     } else {
+      logLinkHintForNewProject(projectDest);
       uiLogger.log(' ');
       logUiFeatureHighlight(['projectUploadCommand', 'projectDevCommand']);
       return exit(EXIT_CODES.SUCCESS);
     }
+
+    logLinkHintForNewProject(projectDest);
   }
 
   await showMcpPromotionNudge(args._.join(' '));

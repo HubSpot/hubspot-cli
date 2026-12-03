@@ -31,6 +31,7 @@ import {
   createNewProjectForLocalDev,
   compareLocalProjectToDeployed,
   checkAndInstallDependencies,
+  getBuildToCompare,
 } from '../../../lib/projects/localDev/helpers/project.js';
 import {
   useExistingDevTestAccount,
@@ -292,10 +293,22 @@ export async function unifiedProjectDevFlow({
   }
 
   if (projectExists && project) {
+    let buildToCompare;
+    try {
+      buildToCompare = await getBuildToCompare(
+        targetProjectAccountId,
+        project,
+        projectConfig.platformVersion
+      );
+    } catch (error) {
+      logError(error);
+      return exit(EXIT_CODES.ERROR);
+    }
+
     await compareLocalProjectToDeployed(
       projectConfig,
       targetProjectAccountId,
-      project.deployedBuild?.buildId,
+      buildToCompare,
       projectNodes,
       exit,
       args.profile

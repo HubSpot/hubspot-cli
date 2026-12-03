@@ -13,6 +13,7 @@ import { EXIT_CODES } from '../../../lib/enums/exitCodes.js';
 import * as unifiedFlowLib from '../dev/unifiedFlow.js';
 import projectDevCommand from '../dev/index.js';
 import { ProjectDevArgs } from '../../../types/Yargs.js';
+import { logLinkHintBeforeProjectCommand } from '../../../lib/link/linkUtils.js';
 
 vi.mock('@hubspot/local-dev-lib/config');
 vi.mock('@hubspot/project-parsing-lib/profiles');
@@ -23,6 +24,15 @@ vi.mock('../../../lib/prompts/promptUtils.js');
 vi.mock('../../../lib/errorHandlers/index.js');
 vi.mock('../../../lib/ui/index.js');
 vi.mock('../dev/unifiedFlow.js');
+vi.mock('../../../lib/link/linkUtils.js', async importOriginal => {
+  const actual =
+    await importOriginal<typeof import('../../../lib/link/linkUtils.js')>();
+  return { ...actual, logLinkHintBeforeProjectCommand: vi.fn() };
+});
+
+const mockedLogLinkHintBeforeProjectCommand = vi.mocked(
+  logLinkHintBeforeProjectCommand
+);
 
 const getConfigAccountIfExistsSpy = vi.spyOn(
   configLib,
@@ -106,6 +116,24 @@ describe('commands/project/dev', () => {
       args = {
         derivedAccountId: 123456,
       } as ArgumentsCamelCase<ProjectDevArgs>;
+    });
+
+    describe('link hint', () => {
+      it('should log the link hint with the command args', async () => {
+        await projectDevCommand.handler(args);
+
+        expect(mockedLogLinkHintBeforeProjectCommand).toHaveBeenCalledWith(
+          args
+        );
+      });
+
+      it('should log the link hint before reading the project config', async () => {
+        await projectDevCommand.handler(args);
+
+        expect(
+          mockedLogLinkHintBeforeProjectCommand.mock.invocationCallOrder[0]
+        ).toBeLessThan(getProjectConfigSpy.mock.invocationCallOrder[0]);
+      });
     });
 
     describe('validation', () => {

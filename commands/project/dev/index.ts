@@ -16,6 +16,7 @@ import { logError } from '../../../lib/errorHandlers/index.js';
 import { projectProfilePrompt } from '../../../lib/prompts/projectProfilePrompt.js';
 import { isPromptExitError } from '../../../lib/errors/PromptExitError.js';
 import { LOCAL_DEV_DEFAULT_PORT } from '../../../lib/constants.js';
+import { logLinkHintBeforeProjectCommand } from '../../../lib/link/linkUtils.js';
 
 const command = 'dev';
 const describe = commands.project.dev.describe;
@@ -23,6 +24,8 @@ const describe = commands.project.dev.describe;
 async function handler(
   args: ArgumentsCamelCase<ProjectDevArgs>
 ): Promise<void> {
+  logLinkHintBeforeProjectCommand(args);
+
   const {
     derivedAccountId,
     testingAccount,

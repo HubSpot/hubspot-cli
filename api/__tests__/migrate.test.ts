@@ -117,6 +117,54 @@ describe('api/migrate', () => {
       });
       expect(result).toEqual(mockResponse);
     });
+
+    it('should send the install limit acknowledgment when the user gave it', async () => {
+      // @ts-expect-error Mock
+      httpMock.post.mockResolvedValue({ migrationId: mockMigrationId });
+
+      await initializeAppMigration(
+        mockAccountId,
+        mockAppId,
+        mockPlatformVersion,
+        ['UNLISTED_APP_OVER_PRIVATE_INSTALL_LIMIT']
+      );
+
+      expect(http.post).toHaveBeenCalledWith(mockAccountId, {
+        url: 'dfs/migrations/v2/migrations',
+        data: {
+          applicationId: mockAppId,
+          platformVersion: convertedPlatformVersion,
+          acknowledgedInstallLimits: true,
+        },
+      });
+    });
+
+    it('should send the other acknowledged warnings as acknowledgedWarnings', async () => {
+      // @ts-expect-error Mock
+      httpMock.post.mockResolvedValue({ migrationId: mockMigrationId });
+
+      await initializeAppMigration(
+        mockAccountId,
+        mockAppId,
+        mockPlatformVersion,
+        [
+          'UNLISTED_APP_OVER_PRIVATE_INSTALL_LIMIT',
+          'PORTAL_LEVEL_APP_WITH_HACKY_USER_LEVEL_BEHAVIOR',
+        ]
+      );
+
+      expect(http.post).toHaveBeenCalledWith(mockAccountId, {
+        url: 'dfs/migrations/v2/migrations',
+        data: {
+          applicationId: mockAppId,
+          platformVersion: convertedPlatformVersion,
+          acknowledgedInstallLimits: true,
+          acknowledgedWarnings: [
+            'PORTAL_LEVEL_APP_WITH_HACKY_USER_LEVEL_BEHAVIOR',
+          ],
+        },
+      });
+    });
   });
 
   describe('continueAppMigration', () => {

@@ -1,6 +1,7 @@
 import { uiLogger } from '../../ui/logger.js';
 import { getCwd, sanitizeFileName } from '@hubspot/local-dev-lib/path';
 import { extractZipArchive } from '@hubspot/local-dev-lib/archive';
+import { HubSpotHttpError } from '@hubspot/local-dev-lib/models/HubSpotHttpError';
 import { getConfigAccountById } from '@hubspot/local-dev-lib/config';
 import { ArgumentsCamelCase } from 'yargs';
 import { validateUid } from '@hubspot/project-parsing-lib/uid';
@@ -209,6 +210,20 @@ describe('lib/app/migrate', () => {
         expected: lib.migrate.errors.unmigratableReasons.partOfProjectAlready,
       },
       {
+        name: 'PORTAL_LEVEL_APP_WITH_HACKY_USER_LEVEL_BEHAVIOR',
+        reason:
+          CLI_UNMIGRATABLE_REASONS.PORTAL_LEVEL_APP_WITH_HACKY_USER_LEVEL_BEHAVIOR,
+        expected:
+          lib.migrate.errors.unmigratableReasons.migrationOnHold(APP_ID),
+      },
+      {
+        name: 'USER_LEVEL_FIRST_PARTY_APP_CALLING_PORTAL_LEVEL_ENDPOINTS',
+        reason:
+          CLI_UNMIGRATABLE_REASONS.USER_LEVEL_FIRST_PARTY_APP_CALLING_PORTAL_LEVEL_ENDPOINTS,
+        expected:
+          lib.migrate.errors.unmigratableReasons.migrationOnHold(APP_ID),
+      },
+      {
         name: 'UNKNOWN_REASON',
         reason: 'UNKNOWN_REASON',
         expected:
@@ -221,7 +236,8 @@ describe('lib/app/migrate', () => {
         const result = getUnmigratableReason(
           testCase.reason,
           PROJECT_NAME,
-          ACCOUNT_ID
+          ACCOUNT_ID,
+          APP_ID
         );
         expect(result).toBe(testCase.expected);
       });
@@ -487,12 +503,196 @@ describe('lib/app/migrate', () => {
     it('should return proceed: false and appIdToMigrate when user cancels', async () => {
       mockedConfirmPrompt.mockResolvedValue(false);
       const result = await selectAppToMigrate(mockApps, ACCOUNT_ID);
-      expect(result).toEqual({ proceed: false, appIdToMigrate: 1 });
+      expect(result).toEqual({
+        proceed: false,
+        appIdToMigrate: 1,
+        acknowledgedWarnings: [],
+      });
     });
 
     it('should return proceed: true and appIdToMigrate when user confirms', async () => {
       const result = await selectAppToMigrate(mockApps, ACCOUNT_ID);
-      expect(result).toEqual({ proceed: true, appIdToMigrate: 1 });
+      expect(result).toEqual({
+        proceed: true,
+        appIdToMigrate: 1,
+        acknowledgedWarnings: [],
+      });
+      expect(mockedConfirmPrompt).toHaveBeenCalledWith(
+        lib.migrate.prompt.proceed,
+        { defaultAnswer: false }
+      );
+    });
+
+    describe('when the app is over the install limit for unlisted apps', () => {
+      const overInstallLimitApp: MigrationApp = {
+        ...createMockMigratableApp(3, 'App 3'),
+        migrationWarnings: [
+          {
+            type: 'UNLISTED_APP_OVER_PRIVATE_INSTALL_LIMIT',
+            installCount: 14,
+          },
+        ],
+      };
+
+      it('should warn about the install limits and ask for an acknowledgment', async () => {
+        const result = await selectAppToMigrate(
+          [overInstallLimitApp],
+          ACCOUNT_ID,
+          3
+        );
+
+        expect(mockedUiLogger.warn).toHaveBeenCalledWith(
+          lib.migrate.unlistedAppOverInstallLimitWarning(14)
+        );
+        expect(mockedConfirmPrompt).toHaveBeenCalledWith(
+          lib.migrate.prompt.acknowledgeInstallLimits,
+          { defaultAnswer: false }
+        );
+        expect(result).toEqual({
+          proceed: true,
+          appIdToMigrate: 3,
+          acknowledgedWarnings: ['UNLISTED_APP_OVER_PRIVATE_INSTALL_LIMIT'],
+        });
+      });
+
+      it('should not acknowledge the install limits when the user declines', async () => {
+        mockedConfirmPrompt.mockResolvedValue(false);
+
+        const result = await selectAppToMigrate(
+          [overInstallLimitApp],
+          ACCOUNT_ID,
+          3
+        );
+
+        expect(result).toEqual({
+          proceed: false,
+          appIdToMigrate: 3,
+          acknowledgedWarnings: [],
+        });
+      });
+    });
+
+    describe('when the app uses refresh tokens from more than one user', () => {
+      const sharedRefreshTokensApp: MigrationApp = {
+        ...createMockMigratableApp(4, 'App 4'),
+        migrationWarnings: [
+          { type: 'PORTAL_LEVEL_APP_WITH_HACKY_USER_LEVEL_BEHAVIOR' },
+        ],
+      };
+
+      it('should warn about the shared refresh tokens and ask for an acknowledgment', async () => {
+        const result = await selectAppToMigrate(
+          [sharedRefreshTokensApp],
+          ACCOUNT_ID,
+          4
+        );
+
+        expect(mockedUiLogger.warn).toHaveBeenCalledWith(
+          lib.migrate.sharedRefreshTokensWarning
+        );
+        expect(mockedConfirmPrompt).toHaveBeenCalledWith(
+          lib.migrate.prompt.acknowledgeSharedRefreshTokens,
+          { defaultAnswer: false }
+        );
+        expect(mockedConfirmPrompt).not.toHaveBeenCalledWith(
+          lib.migrate.prompt.proceed,
+          expect.anything()
+        );
+        expect(result).toEqual({
+          proceed: true,
+          appIdToMigrate: 4,
+          acknowledgedWarnings: [
+            'PORTAL_LEVEL_APP_WITH_HACKY_USER_LEVEL_BEHAVIOR',
+          ],
+        });
+      });
+
+      it('should not proceed when the user declines', async () => {
+        mockedConfirmPrompt.mockResolvedValue(false);
+
+        const result = await selectAppToMigrate(
+          [sharedRefreshTokensApp],
+          ACCOUNT_ID,
+          4
+        );
+
+        expect(result).toEqual({
+          proceed: false,
+          appIdToMigrate: 4,
+          acknowledgedWarnings: [],
+        });
+      });
+    });
+
+    describe('when the app has more than one warning', () => {
+      const bothWarningsApp: MigrationApp = {
+        ...createMockMigratableApp(5, 'App 5'),
+        migrationWarnings: [
+          {
+            type: 'UNLISTED_APP_OVER_PRIVATE_INSTALL_LIMIT',
+            installCount: 14,
+          },
+          { type: 'PORTAL_LEVEL_APP_WITH_HACKY_USER_LEVEL_BEHAVIOR' },
+        ],
+      };
+
+      it('should ask for each acknowledgment and return both', async () => {
+        const result = await selectAppToMigrate(
+          [bothWarningsApp],
+          ACCOUNT_ID,
+          5
+        );
+
+        expect(mockedConfirmPrompt).toHaveBeenCalledTimes(2);
+        expect(result).toEqual({
+          proceed: true,
+          appIdToMigrate: 5,
+          acknowledgedWarnings: [
+            'UNLISTED_APP_OVER_PRIVATE_INSTALL_LIMIT',
+            'PORTAL_LEVEL_APP_WITH_HACKY_USER_LEVEL_BEHAVIOR',
+          ],
+        });
+      });
+
+      it('should stop asking once the user declines', async () => {
+        mockedConfirmPrompt.mockResolvedValueOnce(false);
+
+        const result = await selectAppToMigrate(
+          [bothWarningsApp],
+          ACCOUNT_ID,
+          5
+        );
+
+        expect(mockedConfirmPrompt).toHaveBeenCalledTimes(1);
+        expect(result).toEqual({
+          proceed: false,
+          appIdToMigrate: 5,
+          acknowledgedWarnings: [],
+        });
+      });
+    });
+
+    it('should ignore a warning type this CLI does not know', async () => {
+      const unknownWarningApp = {
+        ...createMockMigratableApp(6, 'App 6'),
+        migrationWarnings: [{ type: 'SOME_FUTURE_WARNING' }],
+      } as unknown as MigrationApp;
+
+      const result = await selectAppToMigrate(
+        [unknownWarningApp],
+        ACCOUNT_ID,
+        6
+      );
+
+      expect(mockedConfirmPrompt).toHaveBeenCalledWith(
+        lib.migrate.prompt.proceed,
+        { defaultAnswer: false }
+      );
+      expect(result).toEqual({
+        proceed: true,
+        appIdToMigrate: 6,
+        acknowledgedWarnings: [],
+      });
     });
   });
 
@@ -549,6 +749,7 @@ describe('lib/app/migrate', () => {
         appIdToMigrate: 1,
         projectName: PROJECT_NAME,
         projectDest: MOCK_PROJECT_DIR,
+        acknowledgedWarnings: [],
       });
     });
 
@@ -644,6 +845,101 @@ describe('lib/app/migrate', () => {
       await expect(
         beginAppMigration(ACCOUNT_ID, APP_ID, PLATFORM_VERSION)
       ).rejects.toThrow(/Migration Failed/);
+    });
+
+    describe('when the server requires the install limit acknowledgment', () => {
+      const installLimitError = new HubSpotHttpError(
+        'Unable to migrate app: UNLISTED_APP_OVER_PRIVATE_INSTALL_LIMIT'
+      );
+      installLimitError.status = 400;
+
+      beforeEach(() => {
+        mockedInitializeAppMigration.mockRejectedValueOnce(installLimitError);
+      });
+
+      it('should ask for the acknowledgment and retry with it', async () => {
+        mockedConfirmPrompt.mockResolvedValue(true);
+
+        const result = await beginAppMigration(
+          ACCOUNT_ID,
+          APP_ID,
+          PLATFORM_VERSION
+        );
+
+        expect(mockedUiLogger.warn).toHaveBeenCalledWith(
+          lib.migrate.unlistedAppOverInstallLimitWarning()
+        );
+        expect(mockedInitializeAppMigration).toHaveBeenLastCalledWith(
+          ACCOUNT_ID,
+          APP_ID,
+          PLATFORM_VERSION,
+          ['UNLISTED_APP_OVER_PRIVATE_INSTALL_LIMIT']
+        );
+        expect(result).toEqual({ migrationId: MIGRATION_ID, uidMap: {} });
+      });
+
+      it('should not start the migration when the user declines', async () => {
+        mockedConfirmPrompt.mockResolvedValue(false);
+
+        const result = await beginAppMigration(
+          ACCOUNT_ID,
+          APP_ID,
+          PLATFORM_VERSION
+        );
+
+        expect(mockedInitializeAppMigration).toHaveBeenCalledTimes(1);
+        expect(result).toBeUndefined();
+      });
+
+      it('should not prompt again when the acknowledgment was already sent', async () => {
+        await expect(
+          beginAppMigration(ACCOUNT_ID, APP_ID, PLATFORM_VERSION, [
+            'UNLISTED_APP_OVER_PRIVATE_INSTALL_LIMIT',
+          ])
+        ).rejects.toBe(installLimitError);
+
+        expect(mockedConfirmPrompt).not.toHaveBeenCalled();
+      });
+    });
+
+    it('should not ask for an acknowledgment when the app is blocked outright', async () => {
+      const blockedError = new HubSpotHttpError(
+        'Unable to migrate app: PORTAL_LEVEL_APP_WITH_HACKY_USER_LEVEL_BEHAVIOR'
+      );
+      blockedError.status = 400;
+      mockedInitializeAppMigration.mockRejectedValueOnce(blockedError);
+
+      await expect(
+        beginAppMigration(ACCOUNT_ID, APP_ID, PLATFORM_VERSION)
+      ).rejects.toBe(blockedError);
+
+      expect(mockedConfirmPrompt).not.toHaveBeenCalled();
+    });
+
+    it('should pass the shared refresh token acknowledgment when starting the migration', async () => {
+      await beginAppMigration(ACCOUNT_ID, APP_ID, PLATFORM_VERSION, [
+        'PORTAL_LEVEL_APP_WITH_HACKY_USER_LEVEL_BEHAVIOR',
+      ]);
+
+      expect(mockedInitializeAppMigration).toHaveBeenCalledWith(
+        ACCOUNT_ID,
+        APP_ID,
+        PLATFORM_VERSION,
+        ['PORTAL_LEVEL_APP_WITH_HACKY_USER_LEVEL_BEHAVIOR']
+      );
+    });
+
+    it('should pass the acknowledged warnings when starting the migration', async () => {
+      await beginAppMigration(ACCOUNT_ID, APP_ID, PLATFORM_VERSION, [
+        'UNLISTED_APP_OVER_PRIVATE_INSTALL_LIMIT',
+      ]);
+
+      expect(mockedInitializeAppMigration).toHaveBeenCalledWith(
+        ACCOUNT_ID,
+        APP_ID,
+        PLATFORM_VERSION,
+        ['UNLISTED_APP_OVER_PRIVATE_INSTALL_LIMIT']
+      );
     });
   });
 

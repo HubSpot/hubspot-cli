@@ -1,7 +1,11 @@
 import { fetchAppMetadataBySourceId } from '@hubspot/local-dev-lib/api/appsDev';
+import { Build } from '@hubspot/local-dev-lib/types/Build';
 import { Project } from '@hubspot/local-dev-lib/types/Project';
-import { getProjectInfo } from '../projectInfo.js';
+import { getProjectInfo, logProjectInfo } from '../projectInfo.js';
 import { getProjectDetailUrl } from '../urls.js';
+import { ProjectInfoSchema } from '../../jsonOutput/projectInfo.js';
+import { uiLogger } from '../../ui/logger.js';
+import { commands } from '../../../lang/en.js';
 
 vi.mock('@hubspot/local-dev-lib/api/appsDev');
 vi.mock('../urls');
@@ -145,6 +149,111 @@ describe('lib/projects/projectInfo', () => {
       );
       expect(appComponent).toBeUndefined();
       expect(result.components).toHaveLength(2);
+    });
+
+    describe('with a release-managed build', () => {
+      const releaseManagedBuild = {
+        buildId: 11,
+        isAutoDeployEnabled: false,
+        platformVersion: 'unstable',
+        subbuildStatuses: [
+          { buildName: 'my-app', buildType: 'APPLICATION' },
+          { buildName: 'card-two', buildType: 'APP_CARD' },
+        ],
+      } as unknown as Build;
+
+      it('should describe the release-managed build instead of the deployed build', async () => {
+        const result = await getProjectInfo(
+          mockProject,
+          '2026.09',
+          100,
+          releaseManagedBuild
+        );
+
+        expect(result).toEqual({
+          projectName: 'my-project',
+          platformVersion: 'unstable',
+          projectId: 42,
+          latestSuccessfulBuildId: 11,
+          deployedBuildId: 7,
+          projectUrl: 'https://app.hubspot.com/project/my-project',
+          app: {
+            name: 'My App',
+            id: 99,
+            uid: 'my-app',
+            authType: 'OAUTH',
+            distributionType: 'PRIVATE',
+          },
+          components: [{ uid: 'card-two', type: 'APP_CARD' }],
+        });
+      });
+
+      it('should match the JSON output schema when the app has no auth type', async () => {
+        mockedFetchAppMetadataBySourceId.mockResolvedValue({
+          data: { ...mockAppMetadata, authType: null },
+        } as unknown as Awaited<ReturnType<typeof fetchAppMetadataBySourceId>>);
+
+        const result = await getProjectInfo(
+          { ...mockProject, deployedBuild: undefined } as unknown as Project,
+          'unstable',
+          100,
+          releaseManagedBuild
+        );
+
+        expect(result.app?.authType).toBeUndefined();
+        expect(ProjectInfoSchema.safeParse(result).success).toBe(true);
+      });
+
+      it('should leave out the deployed build and auto-deploy when the project has no deployed build', async () => {
+        const result = await getProjectInfo(
+          { ...mockProject, deployedBuild: undefined } as unknown as Project,
+          'unstable',
+          100,
+          releaseManagedBuild
+        );
+
+        expect(result.deployedBuildId).toBeUndefined();
+        expect(result.autoDeployEnabled).toBeUndefined();
+        expect(result.latestSuccessfulBuildId).toEqual(11);
+      });
+    });
+  });
+
+  describe('logProjectInfo', () => {
+    it('should show the deployed build and auto-deploy status', () => {
+      logProjectInfo({
+        projectName: 'my-project',
+        platformVersion: '2025.2',
+        projectId: 42,
+        deployedBuildId: 7,
+        autoDeployEnabled: true,
+        components: [],
+      });
+
+      expect(uiLogger.log).toHaveBeenCalledWith(
+        commands.project.info.project.deployedBuild(7)
+      );
+      expect(uiLogger.log).toHaveBeenCalledWith(
+        commands.project.info.project.autoDeploy(true)
+      );
+    });
+
+    it('should show the latest successful build instead of the deployed build for a release-managed build', () => {
+      logProjectInfo({
+        projectName: 'my-project',
+        platformVersion: 'unstable',
+        projectId: 42,
+        latestSuccessfulBuildId: 11,
+        deployedBuildId: 7,
+        components: [],
+      });
+
+      expect(uiLogger.log).toHaveBeenCalledWith(
+        commands.project.info.project.latestSuccessfulBuild(11)
+      );
+      expect(uiLogger.log).not.toHaveBeenCalledWith(
+        commands.project.info.project.deployedBuild(7)
+      );
     });
   });
 });

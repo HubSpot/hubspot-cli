@@ -21,6 +21,7 @@ import { sandboxTypePrompt } from '../../lib/prompts/sandboxesPrompt.js';
 import { promptUser } from '../../lib/prompts/promptUtils.js';
 import { logError } from '../../lib/errorHandlers/index.js';
 import { buildV2Sandbox } from '../../lib/buildAccount.js';
+import { LINK_HINTS, linkAccountOrLogHint } from '../../lib/link/linkUtils.js';
 import { hubspotAccountNamePrompt } from '../../lib/prompts/accountNamePrompt.js';
 import {
   CommonArgs,
@@ -44,12 +45,13 @@ export type SandboxCreateArgs = CommonArgs &
     name?: string;
     force?: boolean;
     type?: string;
+    link?: boolean;
   };
 
 async function handler(
   args: ArgumentsCamelCase<SandboxCreateArgs>
 ): Promise<void> {
-  const { name, type, force, derivedAccountId, exit } = args;
+  const { name, type, force, link, derivedAccountId, exit } = args;
   const accountConfig = getConfigAccountById(derivedAccountId);
   const env = getConfigAccountEnvironment(derivedAccountId);
 
@@ -166,6 +168,7 @@ async function handler(
     }
   }
 
+  let sandboxHubId: number;
   try {
     const result = await buildV2Sandbox(
       sandboxName,
@@ -175,33 +178,38 @@ async function handler(
       env,
       force
     );
+    sandboxHubId = result.sandbox.sandboxHubId;
 
-    const sandboxAccountConfig = getConfigAccountById(
-      result.sandbox.sandboxHubId
-    );
+    const sandboxAccountConfig = getConfigAccountById(sandboxHubId);
     // Check if sandbox account config exists
     if (!sandboxAccountConfig) {
       uiLogger.error(
         commands.sandbox.subcommands.create.failure.noSandboxAccountConfig(
-          result.sandbox.sandboxHubId
+          sandboxHubId
         )
       );
       return exit(EXIT_CODES.ERROR);
     }
-
-    const highlightItems = ['accountsUseCommand', 'projectCreateCommand'];
-    if (sandboxType === HUBSPOT_ACCOUNT_TYPES.DEVELOPMENT_SANDBOX) {
-      highlightItems.push('projectDevCommand');
-    } else {
-      highlightItems.push('projectUploadCommand');
-    }
-
-    logUiFeatureHighlight(highlightItems);
-    return exit(EXIT_CODES.SUCCESS);
   } catch (error) {
     // Errors are logged in util functions
     return exit(EXIT_CODES.ERROR);
   }
+
+  linkAccountOrLogHint({
+    accountId: sandboxHubId,
+    link,
+    hint: LINK_HINTS.AFTER_CREATE,
+  });
+
+  const highlightItems = ['accountsUseCommand', 'projectCreateCommand'];
+  if (sandboxType === HUBSPOT_ACCOUNT_TYPES.DEVELOPMENT_SANDBOX) {
+    highlightItems.push('projectDevCommand');
+  } else {
+    highlightItems.push('projectUploadCommand');
+  }
+
+  logUiFeatureHighlight(highlightItems);
+  return exit(EXIT_CODES.SUCCESS);
 }
 
 function sandboxCreateBuilder(yargs: Argv): Argv<SandboxCreateArgs> {
@@ -217,6 +225,10 @@ function sandboxCreateBuilder(yargs: Argv): Argv<SandboxCreateArgs> {
   yargs.option('type', {
     describe: commands.sandbox.subcommands.create.options.type.describe,
     choices: Object.keys(SANDBOX_TYPE_MAP),
+  });
+  yargs.option('link', {
+    describe: commands.sandbox.subcommands.create.options.link.describe,
+    type: 'boolean',
   });
 
   yargs.example([

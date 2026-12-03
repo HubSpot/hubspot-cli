@@ -29,6 +29,8 @@ const opencode: McpClientId = 'opencode';
 
 const OTHER_TOOL = 'other';
 const MINIMUM_VSCODE_VERSION = '1.99.0';
+const MINIMUM_OPENCODE_GLOBAL_FLAG_VERSION = '2.0.0';
+const OPENCODE_VERSION_LINE_PATTERN = /^(?:opencode\s+)?v?(\d+\.\d+\.\d+\S*)$/;
 
 const clientLabels: Record<McpClientId, string> = {
   codex: commands.mcp.setup.codex,
@@ -483,8 +485,10 @@ export async function setupOpenCode(
       text: commands.mcp.setup.spinners.configuringOpenCode,
     });
 
+    let versionOutput: string;
     try {
-      await execAsync('opencode --version');
+      const { stdout } = await execAsync('opencode --version');
+      versionOutput = stdout;
     } catch (error) {
       SpinniesManager.fail('openCodeSpinner', {
         text: commands.mcp.setup.spinners.openCodeNotFound,
@@ -492,18 +496,22 @@ export async function setupOpenCode(
       return false;
     }
 
+    const openCodeVersion = parseOpenCodeVersion(versionOutput);
     const mcpCommandWithAgent = buildCommandWithAgentString(
       mcpCommand,
       opencode
     );
 
     await execAsync(
-      `opencode mcp add "${mcpServerName}"${buildEnvFlagString(mcpCommand)} -- ${mcpCommandWithAgent.command} ${mcpCommandWithAgent.args.join(' ')}`
+      `opencode mcp add "${mcpServerName}"${getOpenCodeGlobalFlag(openCodeVersion)}${buildEnvFlagString(mcpCommand)} -- ${mcpCommandWithAgent.command} ${mcpCommandWithAgent.args.join(' ')}`
     );
 
     SpinniesManager.succeed('openCodeSpinner', {
       text: commands.mcp.setup.spinners.configuredOpenCode,
     });
+    if (!openCodeVersion) {
+      uiLogger.warn(commands.mcp.setup.warnings.openCodeVersionUnknown);
+    }
     return true;
   } catch (error) {
     SpinniesManager.fail('openCodeSpinner', {
@@ -549,6 +557,27 @@ function buildCommandWithAgentString(
   const mcpCommandCopy = structuredClone(mcpCommand);
   mcpCommandCopy.args.push('--ai-agent', agent);
   return mcpCommandCopy;
+}
+
+function parseOpenCodeVersion(versionOutput: string): string | null {
+  const lines = versionOutput.split('\n').reverse();
+  for (const line of lines) {
+    const match = line.trim().match(OPENCODE_VERSION_LINE_PATTERN);
+    if (match) {
+      return semver.valid(match[1]);
+    }
+  }
+  return null;
+}
+
+function getOpenCodeGlobalFlag(version: string | null): string {
+  if (!version) {
+    return '';
+  }
+  if (semver.lt(version, MINIMUM_OPENCODE_GLOBAL_FLAG_VERSION)) {
+    return '';
+  }
+  return ' --global';
 }
 
 function buildEnvFlagString(mcpCommand: McpCommand): string {
