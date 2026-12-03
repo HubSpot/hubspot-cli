@@ -54,7 +54,7 @@ import { Mock, vi, Mocked } from 'vitest';
 
 // Mock @hubspot/ui-extensions-dev-server
 vi.mock('@hubspot/ui-extensions-dev-server', () => ({
-  DevModeUnifiedInterface: {
+  DevModeInterface: {
     setup: vi.fn().mockResolvedValue(undefined),
     start: vi.fn().mockResolvedValue(undefined),
     fileChange: vi.fn().mockResolvedValue(undefined),

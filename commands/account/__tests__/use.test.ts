@@ -7,6 +7,7 @@ import * as usageTrackingLib from '../../../lib/usageTracking.js';
 import type { UsageTrackingArgs } from '../../../types/Yargs.js';
 import { uiLogger } from '../../../lib/ui/logger.js';
 import { EXIT_CODES } from '../../../lib/enums/exitCodes.js';
+import { commands } from '../../../lang/en.js';
 
 const { mockHandleLinkedUseAction } = vi.hoisted(() => ({
   mockHandleLinkedUseAction: vi.fn(),
@@ -267,6 +268,36 @@ describe('commands/account/use', () => {
 
         expect(getDefaultAccountOverrideAccountIdSpy).toHaveBeenCalled();
         expect(uiLogger.warn).toHaveBeenCalled();
+      });
+
+      it('should point to hs account link instead of the override commands when an override is present', async () => {
+        args.account = '123456';
+        const account = {
+          accountId: 123456,
+          name: 'Test Account',
+        };
+        getConfigAccountIfExistsSpy.mockReturnValue(account as any);
+        getConfigAccountByIdSpy.mockReturnValue(account as any);
+        getDefaultAccountOverrideAccountIdSpy.mockReturnValue(777777);
+        getDefaultAccountOverrideFilePathSpy.mockReturnValue(
+          '/test/override.yaml'
+        );
+        getAllConfigAccountsSpy.mockReturnValue([account] as any);
+
+        await accountUseCommand.handler(args);
+
+        expect(uiLogger.log).toHaveBeenCalledWith(
+          commands.account.subcommands.use.accountOverrideCommands
+        );
+        expect(
+          commands.account.subcommands.use.accountOverrideCommands
+        ).toContain('hs account link');
+        expect(
+          commands.account.subcommands.use.accountOverrideCommands
+        ).not.toContain('create-override');
+        expect(
+          commands.account.subcommands.use.accountOverrideCommands
+        ).not.toContain('remove-override');
       });
 
       it('should not warn when no account override', async () => {

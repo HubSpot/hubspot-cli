@@ -36,6 +36,7 @@ const exampleProject = loadJson<Project>(
 import projectDeployCommand, { ProjectDeployArgs } from '../deploy.js';
 import { uiLogger } from '../../../lib/ui/logger.js';
 import chalk from 'chalk';
+import { logLinkHintBeforeProjectCommand } from '../../../lib/link/linkUtils.js';
 
 vi.mock('@hubspot/local-dev-lib/api/projects');
 vi.mock('@hubspot/local-dev-lib/config');
@@ -49,6 +50,15 @@ vi.mock('../../../lib/prompts/projectNamePrompt');
 vi.mock('../../../lib/prompts/promptUtils');
 vi.mock('../../../lib/prompts/projectProfilePrompt');
 vi.mock('../../../lib/projects/projectProfiles');
+vi.mock('../../../lib/link/linkUtils.js', async importOriginal => {
+  const actual =
+    await importOriginal<typeof import('../../../lib/link/linkUtils.js')>();
+  return { ...actual, logLinkHintBeforeProjectCommand: vi.fn() };
+});
+
+const mockedLogLinkHintBeforeProjectCommand = vi.mocked(
+  logLinkHintBeforeProjectCommand
+);
 
 vi.spyOn(ui, 'logUiLine');
 
@@ -209,6 +219,24 @@ describe('commands/project/deploy', () => {
       // Spy on process.exit so our tests don't close when it's called
       // @ts-expect-error Doesn't match the actual signature because then the linter complains about unused variables
       processExitSpy.mockImplementation(() => {});
+    });
+
+    describe('link hint', () => {
+      it('should log the link hint with the command args', async () => {
+        await projectDeployCommand.handler(args);
+
+        expect(mockedLogLinkHintBeforeProjectCommand).toHaveBeenCalledWith(
+          args
+        );
+      });
+
+      it('should log the link hint before reading the project config', async () => {
+        await projectDeployCommand.handler(args);
+
+        expect(
+          mockedLogLinkHintBeforeProjectCommand.mock.invocationCallOrder[0]
+        ).toBeLessThan(getProjectConfigSpy.mock.invocationCallOrder[0]);
+      });
     });
 
     it('should load the account config for the correct account id', async () => {

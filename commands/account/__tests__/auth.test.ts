@@ -16,9 +16,14 @@ import * as awaitPersonalAccessKeyOverWebsocketLib from '../../../lib/auth/await
 import * as parsingLib from '../../../lib/parsing.js';
 import { uiLogger } from '../../../lib/ui/logger.js';
 import { EXIT_CODES } from '../../../lib/enums/exitCodes.js';
+import { commands } from '../../../lang/en.js';
 import type { UsageTrackingArgs } from '../../../types/Yargs.js';
 import accountAuthCommand from '../auth.js';
 import { showMcpPromotionNudge } from '../../../lib/mcp/promotion.js';
+import {
+  LINK_HINTS,
+  linkAccountOrLogHint,
+} from '../../../lib/link/linkUtils.js';
 
 vi.mock('../../../lib/commonOpts');
 vi.mock('@hubspot/local-dev-lib/config');
@@ -33,6 +38,11 @@ vi.mock('../../../lib/parsing.js');
 vi.mock('../../../lib/ui/index.js');
 vi.mock('../../../lib/errorHandlers/index.js');
 vi.mock('../../../lib/mcp/promotion.js');
+vi.mock('../../../lib/link/linkUtils.js', async importOriginal => {
+  const actual =
+    await importOriginal<typeof import('../../../lib/link/linkUtils.js')>();
+  return { ...actual, linkAccountOrLogHint: vi.fn() };
+});
 
 const localConfigFileExistsSpy = vi.spyOn(configLib, 'localConfigFileExists');
 const globalConfigFileExistsSpy = vi.spyOn(configLib, 'globalConfigFileExists');
@@ -73,6 +83,7 @@ const setAsDefaultAccountPromptSpy = vi.spyOn(
 );
 const parseStringToNumberSpy = vi.spyOn(parsingLib, 'parseStringToNumber');
 const mockedShowMcpPromotionNudge = vi.mocked(showMcpPromotionNudge);
+const mockedLinkAccountOrLogHint = vi.mocked(linkAccountOrLogHint);
 const processExitSpy = vi.spyOn(process, 'exit');
 
 describe('commands/account/auth', () => {
@@ -132,6 +143,15 @@ describe('commands/account/auth', () => {
 
       expect(addTestingOptions).toHaveBeenCalledTimes(1);
       expect(addTestingOptions).toHaveBeenCalledWith(yargsMock);
+
+      expect(yargsMock.options).toHaveBeenCalledWith(
+        expect.objectContaining({
+          link: {
+            describe: commands.account.subcommands.auth.options.link,
+            type: 'boolean',
+          },
+        })
+      );
 
       expect(addGlobalOptions).toHaveBeenCalledTimes(1);
       expect(addGlobalOptions).toHaveBeenCalledWith(yargsMock);
@@ -456,6 +476,49 @@ describe('commands/account/auth', () => {
       await accountAuthCommand.handler(args);
 
       expect(mockedShowMcpPromotionNudge).not.toHaveBeenCalled();
+    });
+
+    it('should pass the authenticated account id to the link handler', async () => {
+      await accountAuthCommand.handler(args);
+
+      expect(mockedLinkAccountOrLogHint).toHaveBeenCalledWith({
+        accountId: 456789,
+        link: undefined,
+        hint: LINK_HINTS.AFTER_AUTH,
+      });
+    });
+
+    it('should pass link true to the link handler when the link option is set', async () => {
+      args.link = true;
+
+      await accountAuthCommand.handler(args);
+
+      expect(mockedLinkAccountOrLogHint).toHaveBeenCalledWith({
+        accountId: 456789,
+        link: true,
+        hint: LINK_HINTS.AFTER_AUTH,
+      });
+    });
+
+    it('should call the link handler in JSON mode so an explicit link option is honored', async () => {
+      args.formatOutputAsJson = true;
+      args.link = true;
+
+      await accountAuthCommand.handler(args);
+
+      expect(mockedLinkAccountOrLogHint).toHaveBeenCalledWith({
+        accountId: 456789,
+        link: true,
+        hint: LINK_HINTS.AFTER_AUTH,
+      });
+    });
+
+    it('should not call the link handler when auth fails', async () => {
+      getAccessTokenSpy.mockRejectedValue(new Error('Invalid key'));
+
+      await accountAuthCommand.handler(args);
+
+      expect(mockedLinkAccountOrLogHint).not.toHaveBeenCalled();
     });
   });
 });

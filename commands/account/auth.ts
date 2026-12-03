@@ -19,6 +19,7 @@ import { commands } from '../../lang/en.js';
 import { uiLogger } from '../../lib/ui/logger.js';
 import { authenticateNewAccount } from '../../lib/accountAuth.js';
 import { showMcpPromotionNudge } from '../../lib/mcp/promotion.js';
+import { LINK_HINTS, linkAccountOrLogHint } from '../../lib/link/linkUtils.js';
 import {
   AccountAuthJsonOutput,
   AccountAuthSchema,
@@ -42,6 +43,7 @@ type AccountAuthArgs = CommonArgs &
     default?: boolean;
     name?: string;
     useDefaultName?: boolean;
+    link?: boolean;
   };
 
 async function handler(
@@ -54,6 +56,7 @@ async function handler(
     default: setAsDefaultAccount,
     name: accountName,
     useDefaultName: useDefaultAccountName,
+    link,
     formatOutputAsJson,
     addJsonOutput,
     exit,
@@ -102,6 +105,8 @@ async function handler(
     accountName: name,
     authType: accountAuthType,
   });
+
+  linkAccountOrLogHint({ accountId, link, hint: LINK_HINTS.AFTER_AUTH });
 
   if (!formatOutputAsJson) {
     logUiFeatureHighlight([
@@ -154,6 +159,10 @@ function accountAuthBuilder(yargs: Argv): Argv<AccountAuthArgs> {
     },
     'use-default-name': {
       describe: commands.account.subcommands.auth.options.useDefaultName,
+      type: 'boolean',
+    },
+    link: {
+      describe: commands.account.subcommands.auth.options.link,
       type: 'boolean',
     },
   });

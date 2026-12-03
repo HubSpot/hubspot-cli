@@ -2,7 +2,12 @@ import yargs, { ArgumentsCamelCase, Argv } from 'yargs';
 import projectInfoCommand, { type ProjectInfoArgs } from '../info.js';
 import { getProjectConfig } from '../../../lib/projects/config.js';
 import { isLegacyProject } from '@hubspot/project-parsing-lib/projects';
-import { fetchProject } from '@hubspot/local-dev-lib/api/projects';
+import {
+  fetchProject,
+  fetchProjectBuilds,
+} from '@hubspot/local-dev-lib/api/projects';
+import { BUILD_STATUS } from '@hubspot/local-dev-lib/enums/build';
+import { commands } from '../../../lang/en.js';
 import {
   getProjectInfo,
   logProjectInfo,
@@ -35,6 +40,7 @@ vi.mock('@hubspot/local-dev-lib/config', async importOriginal => {
 const mockedGetProjectConfig = vi.mocked(getProjectConfig);
 const mockedIsLegacyProject = vi.mocked(isLegacyProject);
 const mockedFetchProject = vi.mocked(fetchProject);
+const mockedFetchProjectBuilds = vi.mocked(fetchProjectBuilds);
 const mockedGetProjectInfo = vi.mocked(getProjectInfo);
 const mockedLogProjectInfo = vi.mocked(logProjectInfo);
 const mockedUiLogger = vi.mocked(uiLogger);
@@ -177,8 +183,71 @@ describe('commands/project/info', () => {
       expect(mockedGetProjectInfo).toHaveBeenCalledWith(
         mockProject,
         '2025.2',
-        100
+        100,
+        undefined
       );
+    });
+
+    describe('when the project uses release management', () => {
+      const releaseManagedBuild = {
+        buildId: 9,
+        status: BUILD_STATUS.SUCCESS,
+        platformVersion: 'unstable',
+        subbuildStatuses: [],
+      };
+
+      beforeEach(() => {
+        mockedGetProjectConfig.mockReturnValue({
+          projectConfig: { ...mockProjectConfig, platformVersion: 'unstable' },
+          projectDir: '/path/to/project',
+        });
+      });
+
+      it('should read the latest successful build when the project has no deployed build', async () => {
+        const project = {
+          ...mockProject,
+          deployedBuild: undefined,
+          latestBuild: releaseManagedBuild,
+        };
+        mockedFetchProject.mockResolvedValue({
+          data: project,
+        } as unknown as Awaited<ReturnType<typeof fetchProject>>);
+
+        await projectInfoCommand.handler(mockArgs);
+
+        expect(mockedGetProjectInfo).toHaveBeenCalledWith(
+          project,
+          'unstable',
+          100,
+          releaseManagedBuild
+        );
+        expect(mockExit).not.toHaveBeenCalled();
+      });
+
+      it('should tell the developer to upload when the project has no successful build', async () => {
+        const failedBuild = {
+          ...releaseManagedBuild,
+          status: BUILD_STATUS.FAILURE,
+        };
+        mockedFetchProject.mockResolvedValue({
+          data: {
+            ...mockProject,
+            deployedBuild: undefined,
+            latestBuild: failedBuild,
+          },
+        } as unknown as Awaited<ReturnType<typeof fetchProject>>);
+        mockedFetchProjectBuilds.mockResolvedValue({
+          data: { results: [failedBuild], paging: {} },
+        } as unknown as Awaited<ReturnType<typeof fetchProjectBuilds>>);
+
+        await projectInfoCommand.handler(mockArgs);
+
+        expect(mockedUiLogger.error).toHaveBeenCalledWith(
+          commands.project.info.errors.noSuccessfulBuild('unstable')
+        );
+        expect(mockExit).toHaveBeenCalledWith(EXIT_CODES.ERROR);
+        expect(mockedGetProjectInfo).not.toHaveBeenCalled();
+      });
     });
 
     it('should output JSON when formatOutputAsJson is true', async () => {

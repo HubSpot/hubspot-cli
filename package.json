@@ -1,6 +1,6 @@
 {
   "name": "@hubspot/cli",
-  "version": "8.19.0",
+  "version": "8.20.0",
   "description": "The official CLI for developing on HubSpot",
   "license": "Apache-2.0",
   "repository": "https://github.com/HubSpot/hubspot-cli",
@@ -10,9 +10,10 @@
     "!**/__tests__/**"
   ],
   "dependencies": {
-    "@hubspot/local-dev-lib": "5.14.1",
-    "@hubspot/project-parsing-lib": "0.23.7",
-    "@hubspot/ui-extensions-dev-server": "2.2.5",
+    "@hubspot/local-dev-lib": "5.15.1",
+    "@hubspot/project-parsing-lib": "0.23.8",
+    "@hubspot/ui-extensions-build": "1.0.2",
+    "@hubspot/ui-extensions-dev-server": "3.1.0",
     "@inquirer/prompts": "7.10.1",
     "@modelcontextprotocol/sdk": "1.32.2",
     "archiver": "7.0.1",
@@ -33,16 +34,16 @@
     "react": "19.3.1",
     "semver": "7.8.6",
     "strip-ansi": "7.2.0",
-    "table": "6.10.1",
+    "table": "6.10.2",
     "tmp": "0.2.7",
     "update-notifier": "7.3.1",
-    "ws": "8.22.2",
+    "ws": "8.23.0",
     "yargs": "17.7.3",
     "yargs-parser": "21.1.1",
     "zod": "^4.4.3"
   },
   "devDependencies": {
-    "@hubspot/npm-scripts": "^0.3.3",
+    "@hubspot/npm-scripts": "^0.4.1",
     "@types/archiver": "^6.0.3",
     "@types/cli-progress": "^3.11.6",
     "@types/express": "^5.0.0",
@@ -119,12 +120,5 @@
   "publishConfig": {
     "access": "public",
     "registry": "https://registry.npmjs.org/"
-  },
-  "resolutions": {
-    "eslint-visitor-keys": "4.2.0",
-    "@eslint-community/eslint-utils": "4.9.0",
-    "@opentelemetry/core": "2.10.0",
-    "axios": "1.21.1",
-    "vite": "6.4.3"
   }
 }

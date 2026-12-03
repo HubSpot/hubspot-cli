@@ -34,6 +34,7 @@ import {
 } from '../../lib/projects/deploy.js';
 import { validateBuildForRelease } from '../../lib/projects/release.js';
 import { getLastSuccessfulBuild } from '../../lib/projects/builds.js';
+import { logLinkHintBeforeProjectCommand } from '../../lib/link/linkUtils.js';
 
 const command = 'deploy';
 const describe = commands.project.deploy.describe;
@@ -54,6 +55,8 @@ export type ProjectDeployArgs = CommonArgs &
 async function handler(
   args: ArgumentsCamelCase<ProjectDeployArgs>
 ): Promise<void> {
+  logLinkHintBeforeProjectCommand(args);
+
   const {
     derivedAccountId,
     project: projectOption,

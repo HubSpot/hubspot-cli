@@ -37,6 +37,7 @@ import { makeYargsBuilder } from '../../lib/yargsUtils.js';
 import { projectProfilePrompt } from '../../lib/prompts/projectProfilePrompt.js';
 import { uiDeprecatedTag } from '../../lib/ui/index.js';
 import { showMcpPromotionNudge } from '../../lib/mcp/promotion.js';
+import { logLinkHintBeforeProjectCommand } from '../../lib/link/linkUtils.js';
 import { PLATFORM_VERSIONS } from '@hubspot/project-parsing-lib/constants';
 
 const command = 'upload';
@@ -87,6 +88,8 @@ async function handlePreview(
 async function handler(
   args: ArgumentsCamelCase<ProjectUploadArgs>
 ): Promise<void> {
+  logLinkHintBeforeProjectCommand(args);
+
   const {
     force = false,
     forceCreate = false,

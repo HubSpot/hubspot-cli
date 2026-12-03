@@ -15,8 +15,13 @@ import { HUBSPOT_ACCOUNT_TYPES } from '@hubspot/local-dev-lib/constants/config';
 import * as buildAccount from '../../../lib/buildAccount.js';
 import { V2Sandbox } from '@hubspot/local-dev-lib/types/Sandbox';
 import { EXIT_CODES } from '../../../lib/enums/exitCodes.js';
+import { commands } from '../../../lang/en.js';
 import { uiLogger } from '../../../lib/ui/logger.js';
 import * as sandboxesLib from '../../../lib/sandboxes.js';
+import {
+  LINK_HINTS,
+  linkAccountOrLogHint,
+} from '../../../lib/link/linkUtils.js';
 import { vi } from 'vitest';
 import { HubSpotConfigAccount } from '@hubspot/local-dev-lib/types/Accounts';
 import { ENVIRONMENTS } from '@hubspot/local-dev-lib/constants/environments';
@@ -31,7 +36,13 @@ vi.mock('../../../lib/sandboxes');
 vi.mock('../../../lib/buildAccount');
 vi.mock('../../../lib/sandboxes');
 vi.mock('../../../lib/commonOpts');
+vi.mock('../../../lib/link/linkUtils.js', async importOriginal => {
+  const actual =
+    await importOriginal<typeof import('../../../lib/link/linkUtils.js')>();
+  return { ...actual, linkAccountOrLogHint: vi.fn() };
+});
 
+const mockedLinkAccountOrLogHint = vi.mocked(linkAccountOrLogHint);
 const getConfigAccountByIdSpy = vi.spyOn(configUtils, 'getConfigAccountById');
 const promptUserSpy = vi.spyOn(promptUtils, 'promptUser');
 const sandboxTypePromptSpy = vi.spyOn(sandboxPrompts, 'sandboxTypePrompt');
@@ -73,6 +84,11 @@ describe('commands/sandbox/create', () => {
 
       expect(addTestingOptions).toHaveBeenCalledTimes(1);
       expect(addTestingOptions).toHaveBeenCalledWith(yargsMock);
+
+      expect(yargsMock.option).toHaveBeenCalledWith('link', {
+        describe: commands.sandbox.subcommands.create.options.link.describe,
+        type: 'boolean',
+      });
 
       expect(addAccountOptions).toHaveBeenCalledTimes(1);
       expect(addAccountOptions).toHaveBeenCalledWith(yargsMock);
@@ -234,6 +250,51 @@ describe('commands/sandbox/create', () => {
       });
       expect(uiLogger.error).toHaveBeenCalled();
       expect(processExitSpy).toHaveBeenCalled();
+      expect(processExitSpy).toHaveBeenCalledWith(EXIT_CODES.ERROR);
+    });
+
+    it('should pass the new sandbox account id to the link handler', async () => {
+      await sandboxCreateCommand.handler(args);
+
+      expect(mockedLinkAccountOrLogHint).toHaveBeenCalledWith({
+        accountId: mockSandbox.sandboxHubId,
+        link: undefined,
+        hint: LINK_HINTS.AFTER_CREATE,
+      });
+    });
+
+    it('should pass the link option to the link handler', async () => {
+      await sandboxCreateCommand.handler({ ...args, link: true });
+
+      expect(mockedLinkAccountOrLogHint).toHaveBeenCalledWith({
+        accountId: mockSandbox.sandboxHubId,
+        link: true,
+        hint: LINK_HINTS.AFTER_CREATE,
+      });
+    });
+
+    it('should call the link handler when force is used', async () => {
+      await sandboxCreateCommand.handler({
+        ...args,
+        name: sandboxNameFromPrompt,
+        type: 'developer',
+        force: true,
+        link: true,
+      });
+
+      expect(mockedLinkAccountOrLogHint).toHaveBeenCalledWith({
+        accountId: mockSandbox.sandboxHubId,
+        link: true,
+        hint: LINK_HINTS.AFTER_CREATE,
+      });
+    });
+
+    it('should not call the link handler when the sandbox build fails', async () => {
+      buildV2SandboxSpy.mockRejectedValue(new Error('build failed'));
+
+      await sandboxCreateCommand.handler(args);
+
+      expect(mockedLinkAccountOrLogHint).not.toHaveBeenCalled();
       expect(processExitSpy).toHaveBeenCalledWith(EXIT_CODES.ERROR);
     });
 

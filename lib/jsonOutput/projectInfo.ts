@@ -4,8 +4,9 @@ export const ProjectInfoSchema = z.object({
   projectName: z.string(),
   platformVersion: z.string(),
   projectId: z.number(),
-  deployedBuildId: z.number(),
-  autoDeployEnabled: z.boolean(),
+  deployedBuildId: z.number().optional(),
+  autoDeployEnabled: z.boolean().optional(),
+  latestSuccessfulBuildId: z.number().optional(),
   projectUrl: z.string().optional(),
   app: z
     .object({

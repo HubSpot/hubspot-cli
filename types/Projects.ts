@@ -132,8 +132,9 @@ export type ProjectInfo = {
   projectName: string;
   platformVersion: string;
   projectId: number;
-  deployedBuildId: number;
-  autoDeployEnabled: boolean;
+  deployedBuildId?: number;
+  autoDeployEnabled?: boolean;
+  latestSuccessfulBuildId?: number;
   projectUrl?: string;
   app?: {
     name: string;

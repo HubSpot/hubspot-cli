@@ -6,7 +6,7 @@ import { ENVIRONMENTS } from '@hubspot/local-dev-lib/constants/environments';
 import { ExitCode } from '../../../types/Yargs.js';
 
 vi.mock('@hubspot/ui-extensions-dev-server', () => ({
-  DevModeUnifiedInterface: {
+  DevModeInterface: {
     setup: vi.fn().mockResolvedValue(undefined),
     start: vi.fn().mockResolvedValue(undefined),
     fileChange: vi.fn().mockResolvedValue(undefined),
@@ -115,11 +115,11 @@ describe('DevServerManager', () => {
     it('should call setup on dev servers sequentially', async () => {
       const executionOrder: string[] = [];
 
-      const { DevModeUnifiedInterface } =
+      const { DevModeInterface } =
         await import('@hubspot/ui-extensions-dev-server');
-      const originalSetup = DevModeUnifiedInterface.setup;
+      const originalSetup = DevModeInterface.setup;
 
-      DevModeUnifiedInterface.setup = vi.fn().mockImplementation(async () => {
+      DevModeInterface.setup = vi.fn().mockImplementation(async () => {
         executionOrder.push('UIExtensions-start');
         await new Promise(resolve => setTimeout(resolve, 20));
         executionOrder.push('UIExtensions-end');
@@ -153,10 +153,10 @@ describe('DevServerManager', () => {
       ]);
 
       expect(AppDevModeInterface.prototype.setup).toHaveBeenCalledTimes(1);
-      expect(DevModeUnifiedInterface.setup).toHaveBeenCalledTimes(1);
+      expect(DevModeInterface.setup).toHaveBeenCalledTimes(1);
 
       // Restore original methods
-      DevModeUnifiedInterface.setup = originalSetup;
+      DevModeInterface.setup = originalSetup;
       AppDevModeInterface.prototype.setup = originalAppSetup;
     });
   });

@@ -10,7 +10,6 @@ import {
   getHsSettingsFilePath,
 } from '@hubspot/local-dev-lib/config/hsSettings';
 import { getDefaultAccountOverrideAccountId } from '@hubspot/local-dev-lib/config/defaultAccountOverride';
-import { checkAndAddHsFolderToGitignore } from '@hubspot/local-dev-lib/gitignore';
 import {
   DEFAULT_HS_SETTINGS_PATH,
   EMPTY_HS_SETTINGS_FILE,
@@ -19,11 +18,10 @@ import { ACTION_RESULT_STATUS, LinkArgs } from '../../types/Link.js';
 import { handleLinkFlow } from '../../lib/link/index.js';
 import {
   hasDeprecatedConfigConflict,
-  writeLinkedSettings,
+  persistLinkedSettings,
 } from '../../lib/link/linkUtils.js';
 import { renderLinkedAccountsTable } from '../../lib/link/renderLinkedAccountsTable.js';
 import { commands } from '../../lang/en.js';
-import { debugError } from '../../lib/errorHandlers/index.js';
 import { makeWrappedYargsHandler } from '../../lib/yargs/makeWrappedYargsHandler.js';
 
 const command = 'link';
@@ -77,26 +75,8 @@ async function handler(args: ArgumentsCamelCase<LinkArgs>): Promise<void> {
     return exit(EXIT_CODES.SUCCESS);
   }
 
-  const settingsPath = getHsSettingsFilePath() || DEFAULT_HS_SETTINGS_PATH;
-
-  if (!writeLinkedSettings(result.settings, settingsPath)) {
+  if (!persistLinkedSettings(result.settings, isNewFile)) {
     return exit(EXIT_CODES.ERROR);
-  }
-
-  try {
-    checkAndAddHsFolderToGitignore(settingsPath);
-  } catch (e) {
-    debugError(e);
-  }
-
-  if (isNewFile) {
-    uiLogger.success(
-      commands.account.subcommands.link.success.created(settingsPath)
-    );
-  } else {
-    uiLogger.success(
-      commands.account.subcommands.link.shared.savedToSettings(settingsPath)
-    );
   }
 
   return exit(EXIT_CODES.SUCCESS);

@@ -20,6 +20,7 @@ import * as previewLib from '../../../lib/projects/preview.js';
 import * as uiLib from '../../../lib/projects/ui.js';
 import * as errorHandlers from '../../../lib/errorHandlers/index.js';
 import { showMcpPromotionNudge } from '../../../lib/mcp/promotion.js';
+import { logLinkHintBeforeProjectCommand } from '../../../lib/link/linkUtils.js';
 import { EXIT_CODES } from '../../../lib/enums/exitCodes.js';
 import { PROJECT_ERROR_TYPES } from '../../../lib/constants.js';
 import { commands, lib } from '../../../lang/en.js';
@@ -39,6 +40,15 @@ vi.mock('../../../lib/projects/preview.js');
 vi.mock('../../../lib/projects/ui.js');
 vi.mock('../../../lib/errorHandlers/index.js');
 vi.mock('../../../lib/mcp/promotion.js');
+vi.mock('../../../lib/link/linkUtils.js', async importOriginal => {
+  const actual =
+    await importOriginal<typeof import('../../../lib/link/linkUtils.js')>();
+  return { ...actual, logLinkHintBeforeProjectCommand: vi.fn() };
+});
+
+const mockedLogLinkHintBeforeProjectCommand = vi.mocked(
+  logLinkHintBeforeProjectCommand
+);
 
 const optionsSpy = vi.spyOn(yargs as Argv, 'options');
 const exampleSpy = vi.spyOn(yargs as Argv, 'example');
@@ -164,6 +174,24 @@ describe('commands/project/upload', () => {
         skipNpmAudit: false,
         formatOutputAsJson: false,
       } as ArgumentsCamelCase<ProjectUploadArgs>;
+    });
+
+    describe('link hint', () => {
+      it('should log the link hint with the command args', async () => {
+        await projectUploadCommand.handler(args);
+
+        expect(mockedLogLinkHintBeforeProjectCommand).toHaveBeenCalledWith(
+          args
+        );
+      });
+
+      it('should log the link hint before reading the project config', async () => {
+        await projectUploadCommand.handler(args);
+
+        expect(
+          mockedLogLinkHintBeforeProjectCommand.mock.invocationCallOrder[0]
+        ).toBeLessThan(getProjectConfigSpy.mock.invocationCallOrder[0]);
+      });
     });
 
     it('should log a deprecation notice when --force-create is used', async () => {

@@ -4,6 +4,7 @@ import {
   APP_KEY,
   USER_FACING_TO_INTERNAL_TYPE,
 } from '@hubspot/project-parsing-lib/constants';
+import { Build } from '@hubspot/local-dev-lib/types/Build';
 import { Project } from '@hubspot/local-dev-lib/types/Project';
 import { debugError } from '../errorHandlers/index.js';
 import { getProjectDetailUrl } from './urls.js';
@@ -17,25 +18,37 @@ export type { ProjectInfo };
 export async function getProjectInfo(
   project: Project,
   platformVersion: string,
-  accountId: number
+  accountId: number,
+  releaseManagedBuild?: Build
 ): Promise<ProjectInfo> {
-  const deployedBuild = project.deployedBuild!;
+  const build = releaseManagedBuild ?? project.deployedBuild!;
 
-  const projectInfo: ProjectInfo = {
-    projectName: project.name,
-    platformVersion,
-    projectId: project.id,
-    deployedBuildId: deployedBuild.buildId,
-    autoDeployEnabled: deployedBuild.isAutoDeployEnabled,
-    components: [],
-  };
+  const projectInfo: ProjectInfo = releaseManagedBuild
+    ? {
+        projectName: project.name,
+        platformVersion: releaseManagedBuild.platformVersion,
+        projectId: project.id,
+        latestSuccessfulBuildId: releaseManagedBuild.buildId,
+        ...(project.deployedBuild
+          ? { deployedBuildId: project.deployedBuild.buildId }
+          : {}),
+        components: [],
+      }
+    : {
+        projectName: project.name,
+        platformVersion,
+        projectId: project.id,
+        deployedBuildId: build.buildId,
+        autoDeployEnabled: build.isAutoDeployEnabled,
+        components: [],
+      };
 
   const projectUrl = getProjectDetailUrl(project.name, accountId);
   if (projectUrl) {
     projectInfo.projectUrl = projectUrl;
   }
 
-  const appSubbuild = deployedBuild.subbuildStatuses.find(
+  const appSubbuild = build.subbuildStatuses.find(
     s => s.buildType === USER_FACING_TO_INTERNAL_TYPE[APP_KEY]
   );
 
@@ -51,15 +64,15 @@ export async function getProjectInfo(
         name: appMetadata.name,
         id: appMetadata.id,
         uid: appSubbuild.buildName,
-        authType: appMetadata.authType,
-        distributionType: appMetadata.distributionType,
+        authType: appMetadata.authType ?? undefined,
+        distributionType: appMetadata.distributionType ?? undefined,
       };
     } catch (err) {
       debugError(err);
     }
   }
 
-  projectInfo.components = deployedBuild.subbuildStatuses
+  projectInfo.components = build.subbuildStatuses
     .filter(s => s.buildType !== USER_FACING_TO_INTERNAL_TYPE[APP_KEY])
     .map(s => ({
       uid: s.buildName,
@@ -78,12 +91,24 @@ export function logProjectInfo(projectInfo: ProjectInfo): void {
     commands.project.info.project.platformVersion(projectInfo.platformVersion)
   );
   uiLogger.log(commands.project.info.project.id(projectInfo.projectId));
-  uiLogger.log(
-    commands.project.info.project.deployedBuild(projectInfo.deployedBuildId)
-  );
-  uiLogger.log(
-    commands.project.info.project.autoDeploy(projectInfo.autoDeployEnabled)
-  );
+  if (projectInfo.latestSuccessfulBuildId !== undefined) {
+    uiLogger.log(
+      commands.project.info.project.latestSuccessfulBuild(
+        projectInfo.latestSuccessfulBuildId
+      )
+    );
+  } else {
+    if (projectInfo.deployedBuildId !== undefined) {
+      uiLogger.log(
+        commands.project.info.project.deployedBuild(projectInfo.deployedBuildId)
+      );
+    }
+    if (projectInfo.autoDeployEnabled !== undefined) {
+      uiLogger.log(
+        commands.project.info.project.autoDeploy(projectInfo.autoDeployEnabled)
+      );
+    }
+  }
 
   if (projectInfo.projectUrl) {
     uiLogger.log('');

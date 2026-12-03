@@ -51,6 +51,11 @@ import {
   hasMissingPackages,
   installPackages,
 } from '../../../dependencyManagement.js';
+import {
+  getLastSuccessfulReleaseManagedBuild,
+  platformVersionSupportsReleaseManagement,
+  projectUsesReleaseManagement,
+} from '../../builds.js';
 import { ExitFunction } from '../../../../types/Yargs.js';
 
 // Prompt the user to create a new project if one doesn't exist on their target account
@@ -228,46 +233,101 @@ export async function createInitialBuildForNewProject(
   return initialUploadResult.buildResult;
 }
 
+export type BuildToCompare = {
+  buildId?: number;
+  platformVersion?: string;
+  isReleaseManaged: boolean;
+};
+
+export async function getBuildToCompare(
+  accountId: number,
+  project: Project,
+  localPlatformVersion: string
+): Promise<BuildToCompare> {
+  if (!projectUsesReleaseManagement(project, localPlatformVersion)) {
+    return {
+      buildId: project.deployedBuild?.buildId,
+      platformVersion: project.deployedBuild?.platformVersion,
+      isReleaseManaged: false,
+    };
+  }
+
+  const build = await getLastSuccessfulReleaseManagedBuild(accountId, project);
+
+  return {
+    buildId: build?.buildId,
+    platformVersion:
+      build?.platformVersion ??
+      project.latestBuild?.platformVersion ??
+      localPlatformVersion,
+    isReleaseManaged: true,
+  };
+}
+
 export async function compareLocalProjectToDeployed(
   projectConfig: ProjectConfig,
   accountId: number,
-  deployedBuildId: number | undefined,
+  buildToCompare: BuildToCompare,
   localProjectNodes: { [key: string]: IntermediateRepresentationNodeLocalDev },
   exit: ExitFunction,
   profile?: string
 ): Promise<void> {
   uiLogger.log('');
 
-  if (!deployedBuildId) {
+  const { buildId, platformVersion, isReleaseManaged } = buildToCompare;
+  const messages = lib.localDevHelpers.project.compareLocalProjectToDeployed;
+
+  if (!buildId) {
     uiLogger.error(
-      lib.localDevHelpers.project.compareLocalProjectToDeployed.noDeployedBuild(
-        projectConfig.name,
-        uiAccountDescription(accountId)
+      isReleaseManaged
+        ? messages.noSuccessfulBuild(
+            projectConfig.name,
+            uiAccountDescription(accountId),
+            platformVersion ?? projectConfig.platformVersion
+          )
+        : messages.noDeployedBuild(
+            projectConfig.name,
+            uiAccountDescription(accountId)
+          )
+    );
+    return exit(EXIT_CODES.SUCCESS);
+  }
+
+  if (
+    platformVersion &&
+    platformVersion !== projectConfig.platformVersion &&
+    (platformVersionSupportsReleaseManagement(platformVersion) ||
+      platformVersionSupportsReleaseManagement(projectConfig.platformVersion))
+  ) {
+    uiLogger.error(
+      messages.platformVersionMismatch(
+        projectConfig.platformVersion,
+        platformVersion,
+        profile
       )
     );
     return exit(EXIT_CODES.SUCCESS);
   }
 
   SpinniesManager.add('compareLocalProjectToDeployed', {
-    text: lib.localDevHelpers.project.compareLocalProjectToDeployed.checking,
+    text: isReleaseManaged ? messages.checkingLatestBuild : messages.checking,
   });
 
   const changedComponents = await getLocallyChangedComponents(
     projectConfig,
     accountId,
-    deployedBuildId,
+    buildId,
     localProjectNodes,
     profile
   );
 
   if (!hasLocalComponentChanges(changedComponents)) {
     SpinniesManager.succeed('compareLocalProjectToDeployed', {
-      text: lib.localDevHelpers.project.compareLocalProjectToDeployed.upToDate,
+      text: isReleaseManaged ? messages.latestBuildUpToDate : messages.upToDate,
     });
   } else {
     SpinniesManager.fail('compareLocalProjectToDeployed', {
-      text: lib.localDevHelpers.project.compareLocalProjectToDeployed
-        .notUpToDate,
+      text: isReleaseManaged ? messages.notUploaded : messages.notUpToDate,
     });
     uiLogger.log('');
     uiLogger.log(

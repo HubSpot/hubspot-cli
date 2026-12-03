@@ -10,6 +10,7 @@ import {
 import { makeWrappedYargsHandler } from '../../lib/yargs/makeWrappedYargsHandler.js';
 import { makeYargsBuilder } from '../../lib/yargsUtils.js';
 import { fetchProject } from '@hubspot/local-dev-lib/api/projects';
+import { Build } from '@hubspot/local-dev-lib/types/Build';
 import { Project } from '@hubspot/local-dev-lib/types/Project';
 import { debugError, logError } from '../../lib/errorHandlers/index.js';
 import { EXIT_CODES } from '../../lib/enums/exitCodes.js';
@@ -21,6 +22,10 @@ import {
   getProjectInfo,
   logProjectInfo,
 } from '../../lib/projects/projectInfo.js';
+import {
+  getLastSuccessfulReleaseManagedBuild,
+  projectUsesReleaseManagement,
+} from '../../lib/projects/builds.js';
 import {
   ProjectInfoJsonOutput,
   ProjectInfoSchema,
@@ -76,8 +81,27 @@ async function handler(
     return exit(EXIT_CODES.ERROR);
   }
 
-  const deployedBuild = project.deployedBuild;
-  if (!deployedBuild) {
+  let releaseManagedBuild: Build | undefined;
+  if (projectUsesReleaseManagement(project, projectConfig.platformVersion)) {
+    try {
+      releaseManagedBuild = await getLastSuccessfulReleaseManagedBuild(
+        derivedAccountId,
+        project
+      );
+    } catch (error) {
+      logError(error);
+      return exit(EXIT_CODES.ERROR);
+    }
+
+    if (!releaseManagedBuild) {
+      uiLogger.error(
+        commands.project.info.errors.noSuccessfulBuild(
+          project.latestBuild?.platformVersion ?? projectConfig.platformVersion
+        )
+      );
+      return exit(EXIT_CODES.ERROR);
+    }
+  } else if (!project.deployedBuild) {
     uiLogger.error(commands.project.info.errors.noDeployedBuild);
     return exit(EXIT_CODES.ERROR);
   }
@@ -85,7 +109,8 @@ async function handler(
   const projectInfo = await getProjectInfo(
     project,
     projectConfig.platformVersion,
-    derivedAccountId
+    derivedAccountId,
+    releaseManagedBuild
   );
 
   addJsonOutput(projectInfo);

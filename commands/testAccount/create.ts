@@ -31,6 +31,7 @@ import { commands } from '../../lang/en.js';
 import { createDeveloperTestAccountConfigPrompt } from '../../lib/prompts/createDeveloperTestAccountConfigPrompt.js';
 import { debugError, logError } from '../../lib/errorHandlers/index.js';
 import { isPromptExitError } from '../../lib/errors/PromptExitError.js';
+import { LINK_HINTS, linkAccountOrLogHint } from '../../lib/link/linkUtils.js';
 import SpinniesManager from '../../lib/ui/SpinniesManager.js';
 import {
   createDeveloperTestAccountV2,
@@ -56,6 +57,7 @@ type CreateTestAccountArgs = CommonArgs &
     salesLevel?: AccountLevel;
     contentLevel?: AccountLevel;
     commerceLevel?: AccountLevel;
+    link?: boolean;
   };
 
 function hasAnyFlags(args: ArgumentsCamelCase<CreateTestAccountArgs>): boolean {
@@ -174,7 +176,8 @@ async function buildTestAccountConfig(
 async function handler(
   args: ArgumentsCamelCase<CreateTestAccountArgs>
 ): Promise<void> {
-  const { derivedAccountId, formatOutputAsJson, exit, addJsonOutput } = args;
+  const { derivedAccountId, formatOutputAsJson, link, exit, addJsonOutput } =
+    args;
 
   const env = getValidEnv(getConfigAccountEnvironment(derivedAccountId));
 
@@ -260,6 +263,14 @@ async function handler(
       );
       return exit(EXIT_CODES.ERROR);
     }
+
+    if (resultJson.accountId !== undefined) {
+      linkAccountOrLogHint({
+        accountId: resultJson.accountId,
+        link,
+        hint: LINK_HINTS.AFTER_CREATE,
+      });
+    }
   }
 
   return exit(EXIT_CODES.SUCCESS);
@@ -317,6 +328,11 @@ function createTestAccountBuilder(yargs: Argv): Argv<CreateTestAccountArgs> {
     choices: ACCOUNT_LEVEL_CHOICES.filter(
       level => level !== ACCOUNT_LEVELS.STARTER
     ),
+  });
+
+  yargs.option('link', {
+    type: 'boolean',
+    description: commands.testAccount.create.options.link,
   });
 
   yargs.conflicts('config-path', [

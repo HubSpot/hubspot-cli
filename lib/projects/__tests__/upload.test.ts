@@ -65,7 +65,7 @@ vi.mock('../validateLintConfigOnUpload.js', () => ({
   validateLintConfigOnUpload:
     validateLintConfigMocks.validateLintConfigOnUpload,
 }));
-vi.mock('@hubspot/ui-extensions-dev-server', () => ({
+vi.mock('@hubspot/ui-extensions-build', () => ({
   runNpmAuditJson: npmAuditBuildMocks.runNpmAuditJson,
 }));
 vi.mock('archiver');

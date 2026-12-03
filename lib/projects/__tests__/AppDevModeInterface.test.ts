@@ -3,7 +3,7 @@ import { vi, Mock, Mocked } from 'vitest';
 // Mock the ui-extensions-dev-server module
 vi.mock('@hubspot/ui-extensions-dev-server', () => {
   return {
-    DevModeUnifiedInterface: {
+    DevModeInterface: {
       setup: vi.fn().mockResolvedValue(undefined),
       start: vi.fn().mockResolvedValue(undefined),
       fileChange: vi.fn().mockResolvedValue(undefined),

@@ -6,11 +6,26 @@ import { MIGRATION_STATUS } from '@hubspot/local-dev-lib/types/Migration';
 
 const MIGRATIONS_API_PATH_V2 = 'dfs/migrations/v2';
 
+export const MIGRATION_WARNING_TYPES = {
+  UNLISTED_APP_OVER_PRIVATE_INSTALL_LIMIT:
+    'UNLISTED_APP_OVER_PRIVATE_INSTALL_LIMIT',
+  PORTAL_LEVEL_APP_WITH_HACKY_USER_LEVEL_BEHAVIOR:
+    'PORTAL_LEVEL_APP_WITH_HACKY_USER_LEVEL_BEHAVIOR',
+};
+
+export type MigrationWarningType = keyof typeof MIGRATION_WARNING_TYPES;
+
+export interface MigrationWarning {
+  type: MigrationWarningType;
+  installCount?: number;
+}
+
 interface BaseMigrationApp {
   appId: number;
   appName: string;
   isMigratable: boolean;
   migrationComponents: ListAppsMigrationComponent[];
+  migrationWarnings?: MigrationWarning[];
   projectName?: string;
 }
 
@@ -21,6 +36,10 @@ export interface MigratableApp extends BaseMigrationApp {
 
 export const CLI_UNMIGRATABLE_REASONS = {
   PART_OF_PROJECT_ALREADY: 'PART_OF_PROJECT_ALREADY',
+  PORTAL_LEVEL_APP_WITH_HACKY_USER_LEVEL_BEHAVIOR:
+    'PORTAL_LEVEL_APP_WITH_HACKY_USER_LEVEL_BEHAVIOR',
+  USER_LEVEL_FIRST_PARTY_APP_CALLING_PORTAL_LEVEL_ENDPOINTS:
+    'USER_LEVEL_FIRST_PARTY_APP_CALLING_PORTAL_LEVEL_ENDPOINTS',
 } as const;
 
 export interface UnmigratableApp extends BaseMigrationApp {
@@ -138,13 +157,27 @@ function mapPlatformVersionToEnum(platformVersion: string): string {
 export async function initializeAppMigration(
   accountId: number,
   applicationId: number,
-  platformVersion: string
+  platformVersion: string,
+  acknowledgedWarnings: MigrationWarningType[] = []
 ): HubSpotPromise<InitializeAppMigrationResponse> {
+  const acknowledgedInstallLimits = acknowledgedWarnings.some(
+    type =>
+      type === MIGRATION_WARNING_TYPES.UNLISTED_APP_OVER_PRIVATE_INSTALL_LIMIT
+  );
+  const otherAcknowledgedWarnings = acknowledgedWarnings.filter(
+    type =>
+      type !== MIGRATION_WARNING_TYPES.UNLISTED_APP_OVER_PRIVATE_INSTALL_LIMIT
+  );
+
   return http.post(accountId, {
     url: `${MIGRATIONS_API_PATH_V2}/migrations`,
     data: {
       applicationId,
       platformVersion: mapPlatformVersionToEnum(platformVersion),
+      ...(acknowledgedInstallLimits && { acknowledgedInstallLimits }),
+      ...(otherAcknowledgedWarnings.length > 0 && {
+        acknowledgedWarnings: otherAcknowledgedWarnings,
+      }),
     },
   });
 }

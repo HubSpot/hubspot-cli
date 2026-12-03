@@ -7,6 +7,10 @@ import { uiLogger } from '../ui/logger.js';
 import { commands } from '../../lang/en.js';
 import { isLegacyProject } from '@hubspot/project-parsing-lib/projects';
 import { getDeployedProjectNodes } from './localDev/helpers/project.js';
+import {
+  getLastSuccessfulReleaseManagedBuild,
+  projectUsesReleaseManagement,
+} from './builds.js';
 import { ProjectConfig } from '../../types/Projects.js';
 import { debugError } from '../errorHandlers/index.js';
 
@@ -61,11 +65,32 @@ class _ProjectLogsManager {
       }
     );
 
+    if (!project) {
+      throw new Error(commands.project.logs.errors.failedToFetchProjectDetails);
+    }
+
     if (
-      !project ||
-      !project.deployedBuild ||
-      !project.deployedBuild.subbuildStatuses
+      !isLegacyProject(projectConfig.platformVersion) &&
+      projectUsesReleaseManagement(project, projectConfig.platformVersion)
     ) {
+      this.projectId = project.id;
+      const build = await getLastSuccessfulReleaseManagedBuild(
+        this.accountId,
+        project
+      );
+      if (!build) {
+        throw new Error(
+          commands.project.logs.errors.noSuccessfulBuild(
+            project.latestBuild?.platformVersion ??
+              projectConfig.platformVersion
+          )
+        );
+      }
+      await this.fetchFunctionDetailsV2(build.buildId, build.platformVersion);
+      return;
+    }
+
+    if (!project.deployedBuild || !project.deployedBuild.subbuildStatuses) {
       throw new Error(commands.project.logs.errors.failedToFetchProjectDetails);
     }
 
@@ -124,7 +149,10 @@ class _ProjectLogsManager {
     }
   }
 
-  async fetchFunctionDetailsV2(deployedBuildId: number): Promise<void> {
+  async fetchFunctionDetailsV2(
+    buildId: number,
+    buildPlatformVersion?: string
+  ): Promise<void> {
     if (!this.projectId || !this.accountId || !this.projectConfig) {
       uiLogger.debug(
         commands.project.logs.errors.projectLogsManagerNotInitialized
@@ -135,9 +163,11 @@ class _ProjectLogsManager {
     let deployedNodes;
     try {
       deployedNodes = await getDeployedProjectNodes(
-        this.projectConfig,
+        buildPlatformVersion
+          ? { ...this.projectConfig, platformVersion: buildPlatformVersion }
+          : this.projectConfig,
         this.accountId,
-        deployedBuildId
+        buildId
       );
     } catch (err) {
       debugError(err);

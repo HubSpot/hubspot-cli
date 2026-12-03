@@ -14,7 +14,7 @@ export type Hint = {
   isApplicable?: () => boolean;
 };
 
-function isOutputSuppressed(): boolean {
+export function isOutputSuppressed(): boolean {
   return Boolean(
     process.env.CI || !process.stderr.isTTY || !shouldLog(LOG_LEVEL.LOG)
   );
