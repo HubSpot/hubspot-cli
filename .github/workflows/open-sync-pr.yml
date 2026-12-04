@@ -1,0 +1,25 @@
+name: Open sync PR
+
+on:
+  push:
+    branches: ['hs-repo-sync-*']
+
+permissions: {}
+
+jobs:
+  open-pr:
+    if: github.event.created
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BRANCH: ${{ github.ref_name }}
+      BASE: ${{ github.event.repository.default_branch }}
+    steps:
+      - name: Open PR
+        run: |
+          gh pr create --repo "$GITHUB_REPOSITORY" --base "$BASE" --head "$BRANCH" \
+            --title "Sync from internal - version ${BRANCH#hs-repo-sync-}" \
+            --body "Synced from the internal repository by its release workflow."
