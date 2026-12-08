@@ -23,7 +23,7 @@ npm install -g @hubspot/cli
 Once the `@hubspot/cli` has been added to a project, the next step is to authenticate your HubSpot account
 
 ```bash
-hs init
+hs account auth
 ```
 
 ## Commands

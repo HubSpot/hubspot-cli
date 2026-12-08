@@ -25,6 +25,12 @@ import { projectProfilePrompt } from '../../../lib/prompts/projectProfilePrompt.
 import { logError } from '../../../lib/errorHandlers/index.js';
 import { uiLogger } from '../../../lib/ui/logger.js';
 import { EXIT_CODES } from '../../../lib/enums/exitCodes.js';
+import { commands, lib } from '../../../lang/en.js';
+import { PromptExitError } from '../../../lib/errors/PromptExitError.js';
+import {
+  confirmSensitiveAccountOperation,
+  isSensitiveAccount,
+} from '../../../lib/sensitiveAccount.js';
 import { confirmPrompt, listPrompt } from '../../../lib/prompts/promptUtils.js';
 import { warnAboutSkippedHsMetaFiles } from '../../../lib/projects/ui.js';
 import { mockHubSpotHttpError } from '../../../lib/testUtils.js';
@@ -46,6 +52,7 @@ vi.mock('../../../lib/yargs/makeWrappedYargsHandler', () => ({
 vi.mock('@hubspot/project-parsing-lib/projects');
 vi.mock('@hubspot/project-parsing-lib/translate');
 vi.mock('../../../lib/projects/ui');
+vi.mock('../../../lib/sensitiveAccount.js');
 vi.mock('@hubspot/local-dev-lib/api/projects');
 vi.mock('@hubspot/local-dev-lib/api/localDevAuth');
 vi.mock('@hubspot/local-dev-lib/api/appsDev');
@@ -67,6 +74,10 @@ const mockedFetchAppInstallationData = vi.mocked(fetchAppInstallationData);
 const mockedGetConfigAccountIfExists = vi.mocked(getConfigAccountIfExists);
 const mockedGetAllConfigAccounts = vi.mocked(getAllConfigAccounts);
 const mockedListPrompt = vi.mocked(listPrompt);
+const mockedIsSensitiveAccount = vi.mocked(isSensitiveAccount);
+const mockedConfirmSensitiveAccountOperation = vi.mocked(
+  confirmSensitiveAccountOperation
+);
 const mockedFetchAppMetadataBySourceId = vi.mocked(fetchAppMetadataBySourceId);
 const mockedFetchPublicAppMetadata = vi.mocked(fetchPublicAppMetadata);
 const mockedInstallStaticAuthApp = vi.mocked(installStaticAuthAppOnTestAccount);
@@ -221,6 +232,8 @@ describe('commands/project/installApp', () => {
         data: mockAppMetadata,
       } as unknown as Awaited<ReturnType<typeof fetchAppMetadataBySourceId>>);
       mockedConfirmPrompt.mockResolvedValue(true);
+      mockedIsSensitiveAccount.mockReturnValue(false);
+      mockedConfirmSensitiveAccountOperation.mockResolvedValue(undefined);
       mockedHandleProjectUpload.mockResolvedValue({
         result: { succeeded: true },
       } as unknown as Awaited<ReturnType<typeof handleProjectUpload>>);
@@ -231,6 +244,107 @@ describe('commands/project/installApp', () => {
       mockedInstallStaticAuthAppOnCurrentAccount.mockResolvedValue(
         {} as Awaited<ReturnType<typeof installStaticAuthAppOnCurrentAccount>>
       );
+    });
+
+    it('should confirm on the account the app is installed in', async () => {
+      await projectInstallAppCommand.handler(mockArgs);
+
+      expect(mockedConfirmSensitiveAccountOperation).toHaveBeenCalledWith({
+        accountId: 100,
+        operation: lib.sensitiveAccount.operations.projectInstallApp,
+        formatOutputAsJson: false,
+      });
+    });
+
+    it('should not ask the install question a second time on a sensitive account', async () => {
+      mockedIsSensitiveAccount.mockReturnValue(true);
+
+      await projectInstallAppCommand.handler(mockArgs);
+
+      expect(mockedConfirmPrompt).not.toHaveBeenCalledWith(
+        commands.project.installApp.installPrompt('My App', 100)
+      );
+      expect(mockedInstallStaticAuthApp).toHaveBeenCalled();
+    });
+
+    it('should still ask the install question on an account that is not sensitive', async () => {
+      await projectInstallAppCommand.handler(mockArgs);
+
+      expect(mockedConfirmPrompt).toHaveBeenCalledWith(
+        commands.project.installApp.installPrompt('My App', 100)
+      );
+    });
+
+    it('should not install the app when the sensitive confirmation is declined', async () => {
+      mockedConfirmSensitiveAccountOperation.mockRejectedValue(
+        new PromptExitError(lib.sensitiveAccount.cancelled, EXIT_CODES.SUCCESS)
+      );
+
+      await expect(
+        projectInstallAppCommand.handler(mockArgs)
+      ).rejects.toBeInstanceOf(PromptExitError);
+      expect(mockedInstallStaticAuthApp).not.toHaveBeenCalled();
+    });
+
+    it('should not ask when the app is already installed', async () => {
+      mockedFetchAppInstallationData.mockResolvedValue(
+        installationResponse({ isInstalledWithScopeGroups: true })
+      );
+
+      await projectInstallAppCommand.handler(mockArgs);
+
+      expect(mockedConfirmSensitiveAccountOperation).not.toHaveBeenCalled();
+      expect(mockedInstallStaticAuthApp).not.toHaveBeenCalled();
+      expect(mockExit).toHaveBeenCalledWith(EXIT_CODES.SUCCESS);
+    });
+
+    it('should confirm once before the project is uploaded and not again before the install', async () => {
+      mockedFetchProject
+        .mockRejectedValueOnce(
+          mockHubSpotHttpError('Not found', { status: 404, data: {} })
+        )
+        .mockResolvedValue({
+          data: { id: 42, name: 'my-project' },
+        } as unknown as Awaited<ReturnType<typeof fetchProject>>);
+
+      await projectInstallAppCommand.handler(mockArgs);
+
+      expect(mockedConfirmSensitiveAccountOperation).toHaveBeenCalledTimes(1);
+      expect(mockedConfirmSensitiveAccountOperation).toHaveBeenCalledWith({
+        accountId: 100,
+        operation: lib.sensitiveAccount.operations.projectInstallAppWithUpload,
+        formatOutputAsJson: false,
+      });
+      expect(
+        mockedConfirmSensitiveAccountOperation.mock.invocationCallOrder[0]
+      ).toBeLessThan(mockedHandleProjectUpload.mock.invocationCallOrder[0]);
+      expect(mockedInstallStaticAuthApp).toHaveBeenCalled();
+    });
+
+    it('should not upload the project when the sensitive confirmation is declined', async () => {
+      mockedFetchProject.mockRejectedValueOnce(
+        mockHubSpotHttpError('Not found', { status: 404, data: {} })
+      );
+      mockedConfirmSensitiveAccountOperation.mockRejectedValue(
+        new PromptExitError(lib.sensitiveAccount.cancelled, EXIT_CODES.SUCCESS)
+      );
+
+      await expect(
+        projectInstallAppCommand.handler(mockArgs)
+      ).rejects.toBeInstanceOf(PromptExitError);
+      expect(mockedHandleProjectUpload).not.toHaveBeenCalled();
+    });
+
+    it('should not ask about the upload when the user declines it', async () => {
+      mockedFetchProject.mockRejectedValueOnce(
+        mockHubSpotHttpError('Not found', { status: 404, data: {} })
+      );
+      mockedConfirmPrompt.mockResolvedValue(false);
+
+      await projectInstallAppCommand.handler(mockArgs);
+
+      expect(mockedConfirmSensitiveAccountOperation).not.toHaveBeenCalled();
+      expect(mockedHandleProjectUpload).not.toHaveBeenCalled();
     });
 
     it('should exit with error when no project config is found', async () => {
@@ -524,6 +638,40 @@ describe('commands/project/installApp', () => {
         [1, 2, 3]
       );
       expect(mockExit).toHaveBeenCalledWith(EXIT_CODES.SUCCESS);
+    });
+
+    it('should confirm on the profile account when a profile resolves to a sensitive account', async () => {
+      mockedProjectProfilePrompt.mockResolvedValue('qa');
+      mockedLoadProfile.mockReturnValue({
+        accountId: 200,
+      } as unknown as ReturnType<typeof loadProfile>);
+      mockedGetConfigAccountIfExists.mockImplementation(accountId =>
+        accountId === 200
+          ? ({
+              accountId: 200,
+              name: 'Profile account',
+              accountType: HUBSPOT_ACCOUNT_TYPES.STANDARD,
+              env: 'prod',
+              authType: 'personalaccesskey',
+              personalAccessKey: 'personal-access-key',
+              auth: { tokenInfo: {} },
+            } as unknown as ReturnType<typeof getConfigAccountIfExists>)
+          : undefined
+      );
+      mockedIsSensitiveAccount.mockImplementation(
+        accountId => accountId === 200
+      );
+
+      await projectInstallAppCommand.handler(mockArgs);
+
+      expect(mockedConfirmSensitiveAccountOperation).toHaveBeenCalledWith({
+        accountId: 200,
+        operation: lib.sensitiveAccount.operations.projectInstallApp,
+        formatOutputAsJson: false,
+      });
+      expect(mockedConfirmSensitiveAccountOperation).not.toHaveBeenCalledWith(
+        expect.objectContaining({ accountId: 100 })
+      );
     });
 
     it('should exit with error when profile resolution fails', async () => {

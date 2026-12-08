@@ -208,9 +208,15 @@ async function handleGlobalUse(
 
   setConfigAccountAsDefault(String(newDefaultAccount));
 
-  return uiLogger.success(
+  uiLogger.success(
     commands.account.subcommands.use.success.defaultAccountUpdated(account.name)
   );
+
+  if (account.sensitive) {
+    uiLogger.warn(
+      commands.account.subcommands.use.sensitiveAccountWarning(account.name)
+    );
+  }
 }
 
 async function handler(

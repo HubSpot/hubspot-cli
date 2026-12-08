@@ -86,3 +86,14 @@ export function getMockConfigAccount(
     accountType: 'STANDARD',
   } as HubSpotConfigAccount;
 }
+
+// Same as getMockConfigAccount, but the account is marked sensitive.
+export function getMockSensitiveConfigAccount(
+  identifier: number | string
+): HubSpotConfigAccount | undefined {
+  const account = getMockConfigAccount(identifier);
+  if (!account) {
+    return undefined;
+  }
+  return { ...account, sensitive: true };
+}

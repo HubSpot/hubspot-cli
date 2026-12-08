@@ -301,8 +301,7 @@ export async function handleProjectDeletion(
   }
 }
 
-export async function confirmDeletion(
-  projectName: string,
+export async function warnIfProjectHasInstalls(
   accountId: number,
   projectId: number
 ): Promise<void> {
@@ -310,6 +309,14 @@ export async function confirmDeletion(
   if (installCount > 0) {
     uiLogger.warn(commands.project.delete.logs.installWarning(installCount));
   }
+}
+
+export async function confirmDeletion(
+  projectName: string,
+  accountId: number,
+  projectId: number
+): Promise<void> {
+  await warnIfProjectHasInstalls(accountId, projectId);
 
   const confirmed = await confirmPrompt(
     commands.project.delete.prompts.confirmDelete(projectName, accountId),

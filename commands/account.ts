@@ -11,6 +11,8 @@ import createOverride from './account/createOverride.js';
 import removeOverride from './account/removeOverride.js';
 import link from './account/link.js';
 import unlink from './account/unlink.js';
+import markSensitive from './account/markSensitive.js';
+import unmarkSensitive from './account/unmarkSensitive.js';
 import { makeYargsBuilder } from '../lib/yargsUtils.js';
 import { YargsCommandModuleBucket } from '../types/Yargs.js';
 
@@ -30,6 +32,8 @@ function accountBuilder(yargs: Argv): Argv {
     .command(clean)
     .command(createOverride)
     .command(removeOverride)
+    .command(markSensitive)
+    .command(unmarkSensitive)
     .demandCommand(1, '');
 
   return yargs;

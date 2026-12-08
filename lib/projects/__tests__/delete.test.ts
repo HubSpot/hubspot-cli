@@ -29,6 +29,7 @@ import {
   handleProjectDeletion,
   confirmDeletion,
   fetchProjectInstallCount,
+  warnIfProjectHasInstalls,
 } from '../delete.js';
 
 vi.mock('@hubspot/local-dev-lib/api/projects');
@@ -616,6 +617,51 @@ describe('lib/projects/delete', () => {
       expect(uiLogger.warn).toHaveBeenCalledWith(
         commands.project.delete.logs.installWarning(5)
       );
+    });
+  });
+
+  describe('warnIfProjectHasInstalls()', () => {
+    it('should log an install warning when the project has active installations', async () => {
+      mockFetchPublicAppsForPortal.mockReturnValue(
+        mockHubSpotHttpResponse<FetchPublicAppsForPortalResponse>({
+          results: [
+            {
+              projectId: PROJECT_ID,
+              publicApplicationInstallCounts: { uniquePortalInstallCount: 5 },
+            },
+          ],
+        } as unknown as FetchPublicAppsForPortalResponse)
+      );
+
+      await warnIfProjectHasInstalls(ACCOUNT_ID, PROJECT_ID);
+
+      expect(uiLogger.warn).toHaveBeenCalledWith(
+        commands.project.delete.logs.installWarning(5)
+      );
+    });
+
+    it('should not log a warning when the project has no installations', async () => {
+      mockFetchPublicAppsForPortal.mockReturnValue(
+        mockHubSpotHttpResponse<FetchPublicAppsForPortalResponse>({
+          results: [],
+        } as unknown as FetchPublicAppsForPortalResponse)
+      );
+
+      await warnIfProjectHasInstalls(ACCOUNT_ID, PROJECT_ID);
+
+      expect(uiLogger.warn).not.toHaveBeenCalled();
+    });
+
+    it('should not ask for confirmation', async () => {
+      mockFetchPublicAppsForPortal.mockReturnValue(
+        mockHubSpotHttpResponse<FetchPublicAppsForPortalResponse>({
+          results: [],
+        } as unknown as FetchPublicAppsForPortalResponse)
+      );
+
+      await warnIfProjectHasInstalls(ACCOUNT_ID, PROJECT_ID);
+
+      expect(mockConfirmPrompt).not.toHaveBeenCalled();
     });
   });
 });

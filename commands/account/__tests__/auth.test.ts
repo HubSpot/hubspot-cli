@@ -47,6 +47,7 @@ vi.mock('../../../lib/link/linkUtils.js', async importOriginal => {
 const localConfigFileExistsSpy = vi.spyOn(configLib, 'localConfigFileExists');
 const globalConfigFileExistsSpy = vi.spyOn(configLib, 'globalConfigFileExists');
 const createEmptyConfigFileSpy = vi.spyOn(configLib, 'createEmptyConfigFile');
+const updateConfigAccountSpy = vi.spyOn(configLib, 'updateConfigAccount');
 const setConfigAccountAsDefaultSpy = vi.spyOn(
   configLib,
   'setConfigAccountAsDefault'
@@ -156,6 +157,19 @@ describe('commands/account/auth', () => {
       expect(addGlobalOptions).toHaveBeenCalledTimes(1);
       expect(addGlobalOptions).toHaveBeenCalledWith(yargsMock);
     });
+
+    it('should define a boolean sensitive option', () => {
+      accountAuthCommand.builder(yargsMock);
+
+      expect(yargsMock.options).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sensitive: {
+            describe: expect.any(String),
+            type: 'boolean',
+          },
+        })
+      );
+    });
   });
 
   describe('handler', () => {
@@ -170,6 +184,7 @@ describe('commands/account/auth', () => {
         default?: boolean;
         name?: string;
         useDefaultName?: boolean;
+        sensitive?: boolean;
         qa?: boolean;
         formatOutputAsJson?: boolean;
         addJsonOutput: (data: unknown) => void;
@@ -383,6 +398,22 @@ describe('commands/account/auth', () => {
         'test-hub',
         true
       );
+    });
+
+    it('should flag the account as sensitive when --sensitive flag is passed', async () => {
+      args.sensitive = true;
+
+      await accountAuthCommand.handler(args);
+
+      expect(updateConfigAccountSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ accountId: 456789, sensitive: true })
+      );
+    });
+
+    it('should not flag the account as sensitive when --sensitive flag is not passed', async () => {
+      await accountAuthCommand.handler(args);
+
+      expect(updateConfigAccountSpy).not.toHaveBeenCalled();
     });
 
     it('should use QA environment when qa flag is set', async () => {

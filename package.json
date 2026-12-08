@@ -1,6 +1,6 @@
 {
   "name": "@hubspot/cli",
-  "version": "8.20.0",
+  "version": "8.21.0",
   "description": "The official CLI for developing on HubSpot",
   "license": "Apache-2.0",
   "repository": "https://github.com/HubSpot/hubspot-cli",
@@ -43,7 +43,7 @@
     "zod": "^4.4.3"
   },
   "devDependencies": {
-    "@hubspot/npm-scripts": "^0.4.1",
+    "@hubspot/npm-scripts": "^0.4.4",
     "@types/archiver": "^6.0.3",
     "@types/cli-progress": "^3.11.6",
     "@types/express": "^5.0.0",
@@ -86,7 +86,9 @@
     "local-link": "hubspot-linking",
     "mcp-local": "yarn tsx ./scripts/mcp-local.ts",
     "prettier:write": "prettier --write './**/*.{ts,js,json,tsx}'",
-    "release": "yarn tsx ./scripts/release.ts release",
+    "release": "tsx ./scripts/release.ts latest",
+    "beta-release": "tsx ./scripts/release.ts next",
+    "experimental-release": "tsx ./scripts/release.ts experimental",
     "sync-to-public": "yarn tsx ./scripts/sync-to-public.ts repo-sync",
     "ink-playground": "yarn build && yarn tsx ./scripts/ink-playground.ts",
     "test": "vitest run --coverage",

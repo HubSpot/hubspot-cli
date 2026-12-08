@@ -86,6 +86,8 @@ const accountsSubCommands = {
   ls: true,
   remove: true,
   use: true,
+  'mark-sensitive': true,
+  'unmark-sensitive': true,
 };
 
 const sandboxesSubCommands = {

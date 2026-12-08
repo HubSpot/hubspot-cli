@@ -6,6 +6,7 @@ import { HubSpotConfigAccount } from '@hubspot/local-dev-lib/types/Accounts';
 import { isSandbox, isDeveloperTestAccount } from '../accountTypes.js';
 import { getAllConfigAccounts } from '@hubspot/local-dev-lib/config';
 import { commands } from '../../lang/en.js';
+import { formatSensitiveAccountTag } from '../sensitiveAccountTag.js';
 import { renderTable } from '../../ui/render.js';
 import { uiLogger } from './logger.js';
 
@@ -63,7 +64,11 @@ export function getAccountData(mappedAccountData: {
           name = `↳ ${name}`;
         }
       }
-      accountData.push([name, String(account.accountId), account.authType]);
+      accountData.push([
+        `${name}${formatSensitiveAccountTag(account)}`,
+        String(account.accountId),
+        account.authType,
+      ]);
     });
   });
 

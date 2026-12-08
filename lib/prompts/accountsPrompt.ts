@@ -5,6 +5,7 @@ import {
 import { promptUser } from './promptUtils.js';
 import { commands } from '../../lang/en.js';
 import { uiAccountDescription } from '../ui/index.js';
+import { formatSensitiveAccountTag } from '../sensitiveAccountTag.js';
 import { HubSpotConfigAccount } from '@hubspot/local-dev-lib/types/Accounts';
 import { PromptChoices } from '../../types/Prompts.js';
 
@@ -15,7 +16,7 @@ function mapAccountChoices(
 ): PromptChoices {
   return (
     portals?.map(p => ({
-      name: uiAccountDescription(p.accountId, false),
+      name: `${uiAccountDescription(p.accountId, false)}${formatSensitiveAccountTag(p)}`,
       value: p.accountId,
     })) || []
   );

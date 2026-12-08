@@ -35,9 +35,13 @@ const exampleProject = loadJson<Project>(
 );
 import projectDeployCommand, { ProjectDeployArgs } from '../deploy.js';
 import { uiLogger } from '../../../lib/ui/logger.js';
+import { lib } from '../../../lang/en.js';
+import { PromptExitError } from '../../../lib/errors/PromptExitError.js';
+import { confirmSensitiveAccountOperation } from '../../../lib/sensitiveAccount.js';
 import chalk from 'chalk';
 import { logLinkHintBeforeProjectCommand } from '../../../lib/link/linkUtils.js';
 
+vi.mock('../../../lib/sensitiveAccount');
 vi.mock('@hubspot/local-dev-lib/api/projects');
 vi.mock('@hubspot/local-dev-lib/config');
 vi.mock('../../../lib/commonOpts');
@@ -84,6 +88,9 @@ const meetsMinimumPlatformVersionSpy = vi.spyOn(
   'meetsMinimumPlatformVersion'
 );
 const getBuildStatusSpy = vi.spyOn(projectApiUtils, 'getBuildStatus');
+const mockedConfirmSensitiveAccountOperation = vi.mocked(
+  confirmSensitiveAccountOperation
+);
 
 const optionsSpy = vi
   .spyOn(yargs as Argv, 'options')
@@ -215,6 +222,8 @@ describe('commands/project/deploy', () => {
           platformVersion: PLATFORM_VERSIONS.v2026_03,
         })
       );
+
+      mockedConfirmSensitiveAccountOperation.mockResolvedValue(undefined);
 
       // Spy on process.exit so our tests don't close when it's called
       // @ts-expect-error Doesn't match the actual signature because then the linter complains about unused variables
@@ -449,6 +458,59 @@ describe('commands/project/deploy', () => {
         args.buildId,
         undefined
       );
+    });
+
+    it('should confirm the sensitive account operation even when --force is passed', async () => {
+      await projectDeployCommand.handler({
+        ...args,
+        force: true,
+        formatOutputAsJson: false,
+      });
+
+      expect(mockedConfirmSensitiveAccountOperation).toHaveBeenCalledWith({
+        accountId: args.derivedAccountId,
+        operation: lib.sensitiveAccount.operations.projectDeploy,
+        formatOutputAsJson: false,
+      });
+    });
+
+    it('should still pass --force to the deploy API after the sensitive account confirmation', async () => {
+      await projectDeployCommand.handler({ ...args, force: true });
+
+      expect(deployProjectV1Spy).toHaveBeenCalledWith(
+        args.derivedAccountId,
+        projectNameFromPrompt,
+        args.buildId,
+        true
+      );
+    });
+
+    it('should not fetch the project when the sensitive account confirmation is declined', async () => {
+      mockedConfirmSensitiveAccountOperation.mockRejectedValue(
+        new PromptExitError(lib.sensitiveAccount.cancelled, EXIT_CODES.SUCCESS)
+      );
+
+      await projectDeployCommand.handler({ ...args, force: true });
+
+      expect(fetchProjectSpy).not.toHaveBeenCalled();
+      expect(deployProjectV1Spy).not.toHaveBeenCalled();
+      expect(processExitSpy).toHaveBeenCalledWith(EXIT_CODES.SUCCESS);
+    });
+
+    it('should not deploy when the sensitive account confirmation cannot be prompted', async () => {
+      mockedConfirmSensitiveAccountOperation.mockRejectedValue(
+        new PromptExitError(
+          lib.sensitiveAccount.errors.confirmationRequired(
+            args.derivedAccountId
+          ),
+          EXIT_CODES.ERROR
+        )
+      );
+
+      await projectDeployCommand.handler({ ...args, force: true });
+
+      expect(deployProjectV1Spy).not.toHaveBeenCalled();
+      expect(processExitSpy).toHaveBeenCalledWith(EXIT_CODES.ERROR);
     });
 
     it('should log an error and exit when the deploy fails', async () => {

@@ -20,6 +20,7 @@ import { isPromptExitError } from './errors/PromptExitError.js';
 import { legacyPersonalAccessKeyPrompt } from './prompts/personalAccessKeyPrompt.js';
 import { cliAccountNamePrompt } from './prompts/accountNamePrompt.js';
 import { setAsDefaultAccountPrompt } from './prompts/setAsDefaultAccountPrompt.js';
+import { setAccountSensitive } from './sensitiveAccount.js';
 import { awaitPersonalAccessKeyOverWebsocket } from './auth/awaitPersonalAccessKeyOverWebsocket.js';
 import { commands } from '../lang/en.js';
 import { uiLogger } from './ui/logger.js';
@@ -114,6 +115,30 @@ async function updateConfigWithNewAccount(
   }
 }
 
+function applySensitiveFlag(
+  account: HubSpotConfigAccount,
+  providedSensitive?: boolean
+): HubSpotConfigAccount {
+  if (providedSensitive === undefined) {
+    return account;
+  }
+
+  if (providedSensitive === (account.sensitive === true)) {
+    return account;
+  }
+
+  if (!providedSensitive) {
+    uiLogger.warn(
+      commands.account.subcommands.auth.warnings.sensitiveFlagKept(
+        account.accountId
+      )
+    );
+    return account;
+  }
+
+  return setAccountSensitive(account, true);
+}
+
 async function handleConfigMigration(): Promise<boolean> {
   const deprecatedConfigExists = localConfigFileExists();
   const globalConfigExists = globalConfigFileExists();
@@ -168,6 +193,7 @@ type AuthenticateNewAccountOptions = {
   setAsDefaultAccount?: boolean;
   accountName?: string;
   useDefaultAccountName?: boolean;
+  sensitive?: boolean;
 };
 
 export async function authenticateNewAccount({
@@ -177,6 +203,7 @@ export async function authenticateNewAccount({
   setAsDefaultAccount,
   accountName: providedAccountName,
   useDefaultAccountName,
+  sensitive,
 }: AuthenticateNewAccountOptions): Promise<HubSpotConfigAccount | null> {
   const accountNameError = getAccountNameError(providedAccountName);
 
@@ -197,7 +224,7 @@ export async function authenticateNewAccount({
     createEmptyConfigFile(true);
   }
 
-  const updatedConfig = await updateConfigWithNewAccount(
+  const authenticatedAccount = await updateConfigWithNewAccount(
     env,
     configAlreadyExists,
     providedPersonalAccessKey,
@@ -206,13 +233,14 @@ export async function authenticateNewAccount({
     useDefaultAccountName
   );
 
-  if (!updatedConfig) {
+  if (!authenticatedAccount) {
     uiLogger.error(
       commands.account.subcommands.auth.errors.failedToUpdateConfig
     );
     return null;
   }
 
+  const updatedConfig = applySensitiveFlag(authenticatedAccount, sensitive);
   const { accountId: newAccountId, name } = updatedConfig;
 
   if (!configAlreadyExists) {

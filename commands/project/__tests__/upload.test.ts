@@ -25,6 +25,8 @@ import { EXIT_CODES } from '../../../lib/enums/exitCodes.js';
 import { PROJECT_ERROR_TYPES } from '../../../lib/constants.js';
 import { commands, lib } from '../../../lang/en.js';
 import ProjectValidationError from '../../../lib/errors/ProjectValidationError.js';
+import { PromptExitError } from '../../../lib/errors/PromptExitError.js';
+import { confirmSensitiveAccountOperation } from '../../../lib/sensitiveAccount.js';
 import projectUploadCommand, { ProjectUploadArgs } from '../upload.js';
 
 vi.mock('../../../lib/commonOpts');
@@ -40,6 +42,7 @@ vi.mock('../../../lib/projects/preview.js');
 vi.mock('../../../lib/projects/ui.js');
 vi.mock('../../../lib/errorHandlers/index.js');
 vi.mock('../../../lib/mcp/promotion.js');
+vi.mock('../../../lib/sensitiveAccount.js');
 vi.mock('../../../lib/link/linkUtils.js', async importOriginal => {
   const actual =
     await importOriginal<typeof import('../../../lib/link/linkUtils.js')>();
@@ -81,6 +84,9 @@ const isSpecifiedErrorSpy = vi.spyOn(errorsLib, 'isSpecifiedError');
 const processExitSpy = vi.spyOn(process, 'exit');
 const logErrorSpy = vi.spyOn(errorHandlers, 'logError');
 const mockedShowMcpPromotionNudge = vi.mocked(showMcpPromotionNudge);
+const mockedConfirmSensitiveAccountOperation = vi.mocked(
+  confirmSensitiveAccountOperation
+);
 
 describe('commands/project/upload', () => {
   beforeEach(() => {
@@ -110,6 +116,7 @@ describe('commands/project/upload', () => {
       projectId: 999,
     });
     mockedShowMcpPromotionNudge.mockResolvedValue(undefined);
+    mockedConfirmSensitiveAccountOperation.mockResolvedValue(undefined);
   });
 
   describe('command', () => {
@@ -212,6 +219,71 @@ describe('commands/project/upload', () => {
           commands.project.upload.logs.forceCreateDeprecated
         )
       );
+    });
+
+    it('should confirm the sensitive account operation even when --force is passed', async () => {
+      await projectUploadCommand.handler({ ...args, force: true });
+
+      expect(mockedConfirmSensitiveAccountOperation).toHaveBeenCalledWith({
+        accountId: 123456,
+        operation: lib.sensitiveAccount.operations.projectUploadAndDeploy,
+        formatOutputAsJson: false,
+      });
+    });
+
+    it('should say that the build may deploy when auto-deploy can run', async () => {
+      await projectUploadCommand.handler({ ...args, skipAutoDeploy: false });
+
+      expect(mockedConfirmSensitiveAccountOperation).toHaveBeenCalledWith(
+        expect.objectContaining({
+          operation: lib.sensitiveAccount.operations.projectUploadAndDeploy,
+        })
+      );
+    });
+
+    it('should only mention the upload when --skip-auto-deploy is passed', async () => {
+      await projectUploadCommand.handler({ ...args, skipAutoDeploy: true });
+
+      expect(mockedConfirmSensitiveAccountOperation).toHaveBeenCalledWith(
+        expect.objectContaining({
+          operation: lib.sensitiveAccount.operations.projectUpload,
+        })
+      );
+    });
+
+    it('should say that the build may deploy when --preview is passed, because a preview deploys it', async () => {
+      await projectUploadCommand.handler({ ...args, preview: true });
+
+      expect(mockedConfirmSensitiveAccountOperation).toHaveBeenCalledWith(
+        expect.objectContaining({
+          operation: lib.sensitiveAccount.operations.projectUploadAndDeploy,
+        })
+      );
+    });
+
+    it('should not upload when the sensitive account confirmation is declined', async () => {
+      mockedConfirmSensitiveAccountOperation.mockRejectedValue(
+        new PromptExitError(lib.sensitiveAccount.cancelled, EXIT_CODES.SUCCESS)
+      );
+
+      await projectUploadCommand.handler({ ...args, force: true });
+
+      expect(handleProjectUploadSpy).not.toHaveBeenCalled();
+      expect(processExitSpy).toHaveBeenCalledWith(EXIT_CODES.SUCCESS);
+    });
+
+    it('should not upload when the sensitive account confirmation cannot be prompted', async () => {
+      mockedConfirmSensitiveAccountOperation.mockRejectedValue(
+        new PromptExitError(
+          lib.sensitiveAccount.errors.confirmationRequired(123456),
+          EXIT_CODES.ERROR
+        )
+      );
+
+      await projectUploadCommand.handler({ ...args, force: true });
+
+      expect(handleProjectUploadSpy).not.toHaveBeenCalled();
+      expect(processExitSpy).toHaveBeenCalledWith(EXIT_CODES.ERROR);
     });
 
     it('should get project config', async () => {

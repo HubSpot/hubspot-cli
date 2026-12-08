@@ -17,7 +17,12 @@ import { EXIT_CODES } from '../../../lib/enums/exitCodes.js';
 import { mockHubSpotHttpResponse } from '../../../lib/testUtils.js';
 import { uiLogger } from '../../../lib/ui/logger.js';
 import SpinniesManager from '../../../lib/ui/SpinniesManager.js';
-import { commands } from '../../../lang/en.js';
+import { commands, lib } from '../../../lang/en.js';
+import { PromptExitError } from '../../../lib/errors/PromptExitError.js';
+import {
+  confirmSensitiveAccountOperation,
+  isSensitiveAccount,
+} from '../../../lib/sensitiveAccount.js';
 import projectDeleteCommand, { ProjectDeleteArgs } from '../delete.js';
 
 vi.mock('@hubspot/local-dev-lib/api/projects');
@@ -27,6 +32,7 @@ vi.mock('../../../lib/commonOpts');
 vi.mock('@hubspot/project-parsing-lib/projects');
 vi.mock('../../../lib/prompts/promptUtils');
 vi.mock('../../../lib/ui/SpinniesManager.js');
+vi.mock('../../../lib/sensitiveAccount.js');
 vi.mock('../../../ui/render.js');
 vi.mock('../../../ui/components/StatusMessageBoxes.js');
 vi.mock('../../../lib/constants.js', async importOriginal => {
@@ -51,6 +57,10 @@ const fetchPublicAppsForPortalSpy = vi.spyOn(
 );
 // @ts-expect-error process.exit mock does not match the real signature
 const processExitSpy = vi.spyOn(process, 'exit').mockImplementation(() => {});
+const mockedIsSensitiveAccount = vi.mocked(isSensitiveAccount);
+const mockedConfirmSensitiveAccountOperation = vi.mocked(
+  confirmSensitiveAccountOperation
+);
 
 const ACCOUNT_ID = 123456;
 const PROJECT_NAME = 'my-project';
@@ -151,6 +161,78 @@ describe('commands/project/delete', () => {
         mockHubSpotHttpResponse<FetchPublicAppsForPortalResponse>({
           results: [],
         } as unknown as FetchPublicAppsForPortalResponse)
+      );
+      mockedIsSensitiveAccount.mockReturnValue(false);
+      mockedConfirmSensitiveAccountOperation.mockResolvedValue(undefined);
+    });
+
+    describe('sensitive account', () => {
+      beforeEach(() => {
+        fetchProjectSpy.mockReturnValue(
+          mockHubSpotHttpResponse(exampleProjectOld)
+        );
+        isLegacyProjectSpy.mockReturnValue(true);
+        mockedIsSensitiveAccount.mockReturnValue(true);
+      });
+
+      it('should ask for confirmation even when --force is passed', async () => {
+        await projectDeleteCommand.handler({ ...args, force: true });
+
+        expect(mockedConfirmSensitiveAccountOperation).toHaveBeenCalledWith({
+          accountId: ACCOUNT_ID,
+          operation: lib.sensitiveAccount.operations.projectDelete,
+        });
+        expect(deleteProjectSpy).toHaveBeenCalledWith(ACCOUNT_ID, PROJECT_NAME);
+      });
+
+      it('should not ask its own confirmation a second time when --force is not passed', async () => {
+        await projectDeleteCommand.handler({ ...args, force: false });
+
+        expect(mockedConfirmSensitiveAccountOperation).toHaveBeenCalled();
+        expect(confirmPromptSpy).not.toHaveBeenCalled();
+      });
+
+      it('should not delete the project when the confirmation is declined', async () => {
+        mockedConfirmSensitiveAccountOperation.mockRejectedValue(
+          new PromptExitError(
+            lib.sensitiveAccount.cancelled,
+            EXIT_CODES.SUCCESS
+          )
+        );
+
+        await projectDeleteCommand.handler({ ...args, force: true });
+
+        expect(deleteProjectSpy).not.toHaveBeenCalled();
+        expect(processExitSpy).toHaveBeenCalledWith(EXIT_CODES.SUCCESS);
+      });
+
+      it('should not delete the project when the confirmation cannot be prompted', async () => {
+        mockedConfirmSensitiveAccountOperation.mockRejectedValue(
+          new PromptExitError(
+            lib.sensitiveAccount.errors.confirmationRequired(ACCOUNT_ID),
+            EXIT_CODES.ERROR
+          )
+        );
+
+        await projectDeleteCommand.handler({ ...args, force: true });
+
+        expect(deleteProjectSpy).not.toHaveBeenCalled();
+        expect(processExitSpy).toHaveBeenCalledWith(EXIT_CODES.ERROR);
+      });
+    });
+
+    it('should keep its own confirmation on an account that is not sensitive', async () => {
+      fetchProjectSpy.mockReturnValue(
+        mockHubSpotHttpResponse(exampleProjectOld)
+      );
+      isLegacyProjectSpy.mockReturnValue(true);
+
+      await projectDeleteCommand.handler({ ...args, force: false });
+
+      expect(mockedConfirmSensitiveAccountOperation).not.toHaveBeenCalled();
+      expect(confirmPromptSpy).toHaveBeenCalledWith(
+        commands.project.delete.prompts.confirmDelete(PROJECT_NAME, ACCOUNT_ID),
+        { defaultAnswer: false }
       );
     });
 

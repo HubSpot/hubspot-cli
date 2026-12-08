@@ -19,7 +19,11 @@ import { makeYargsBuilder } from '../../lib/yargsUtils.js';
 import { uiLogger } from '../../lib/ui/logger.js';
 import { logError } from '../../lib/errorHandlers/index.js';
 import { EXIT_CODES } from '../../lib/enums/exitCodes.js';
-import { commands } from '../../lang/en.js';
+import {
+  confirmSensitiveAccountOperation,
+  isSensitiveAccount,
+} from '../../lib/sensitiveAccount.js';
+import { commands, lib } from '../../lang/en.js';
 import { getProjectConfig } from '../../lib/projects/config.js';
 import { APP_INSTALLATION_STATES } from '../../lib/constants.js';
 import { getAppInstallationState } from '../../lib/app/install.js';
@@ -109,6 +113,23 @@ async function handler(
     return exit(EXIT_CODES.ERROR);
   }
 
+  let sensitiveInstallConfirmed = false;
+  const confirmSensitiveInstall = async (operation: string): Promise<void> => {
+    if (sensitiveInstallConfirmed) {
+      return;
+    }
+    await confirmSensitiveAccountOperation({
+      accountId: installAccountId,
+      operation,
+      formatOutputAsJson: Boolean(formatOutputAsJson),
+    });
+    sensitiveInstallConfirmed = true;
+  };
+  const confirmBeforeUpload = (): Promise<void> =>
+    confirmSensitiveInstall(
+      lib.sensitiveAccount.operations.projectInstallAppWithUpload
+    );
+
   const targetAccountConfig = getConfigAccountIfExists(installAccountId);
 
   // A profile only applies if we didn't switch away from its account.
@@ -124,6 +145,7 @@ async function handler(
     profile: uploadProfile,
     force,
     formatOutputAsJson: Boolean(formatOutputAsJson),
+    beforeUpload: confirmBeforeUpload,
   });
   if (projectId === null) {
     return exit(EXIT_CODES.ERROR);
@@ -171,11 +193,16 @@ async function handler(
     return exit(EXIT_CODES.SUCCESS);
   }
 
+  await confirmSensitiveInstall(
+    lib.sensitiveAccount.operations.projectInstallApp
+  );
+
   const shouldInstall = await confirmInstallAppAction({
     appName: appNode.config.name,
     targetAccountId: installAccountId,
     force,
     needsReinstall,
+    alreadyConfirmed: isSensitiveAccount(installAccountId),
   });
   if (!shouldInstall) {
     return exit(EXIT_CODES.SUCCESS);
@@ -192,6 +219,7 @@ async function handler(
     profile: uploadProfile,
     force,
     formatOutputAsJson: Boolean(formatOutputAsJson),
+    beforeUpload: confirmBeforeUpload,
   });
   if (metadata === null) {
     return exit(EXIT_CODES.ERROR);

@@ -164,6 +164,7 @@ Project skills are in `.claude/skills/`. When a task matches one of these workfl
 - `cli-implement`: **Start here** for implementing new CLI features. Orchestrates the full workflow and references other skills as needed.
 - `cli-design-check`: validate CLI UX decisions (commands, flags, errors, prompts). Called by cli-implement for user-facing changes.
 - `cli-create-changelog`: generate an npm release changelog from commits.
+- `cli-release`: release `@hubspot/cli` to npm. Releases publish from GitHub Actions; see `PUBLISHING.md`.
 
 ## Agent-Specific Config
 

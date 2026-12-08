@@ -322,6 +322,103 @@ describe('lib/accountTargetDiscovery', () => {
     });
   });
 
+  describe('skipSensitiveRecommendation', () => {
+    const SENSITIVE_STANDARD = makeAccount(666, {
+      accountType: HUBSPOT_ACCOUNT_TYPES.STANDARD,
+      sensitive: true,
+    });
+
+    it('recommends a sensitive default account when the option is not set', async () => {
+      setConfigAccounts([SENSITIVE_STANDARD]);
+      mockedGetConfigDefaultAccountIfExists.mockReturnValue(SENSITIVE_STANDARD);
+
+      const { recommended, skippedSensitive } = await discoverAccountTargets();
+
+      expect(recommended?.accountId).toBe(666);
+      expect(skippedSensitive).toBeUndefined();
+    });
+
+    it('does not recommend a sensitive default account and returns it as skipped', async () => {
+      setConfigAccounts([SENSITIVE_STANDARD]);
+      mockedGetConfigDefaultAccountIfExists.mockReturnValue(SENSITIVE_STANDARD);
+
+      const { recommended, skippedSensitive, candidates } =
+        await discoverAccountTargets({ skipSensitiveRecommendation: true });
+
+      expect(recommended).toBeUndefined();
+      expect(skippedSensitive?.accountId).toBe(666);
+      expect(candidates.map(candidate => candidate.accountId)).toEqual([666]);
+    });
+
+    it('does not recommend a sensitive linked default account', async () => {
+      setConfigAccounts([SENSITIVE_STANDARD, SANDBOX]);
+      mockedGetHsSettingsFileIfExists.mockReturnValue({
+        accounts: [666, 111],
+        localDefaultAccount: 666,
+      });
+
+      const { recommended, skippedSensitive } = await discoverAccountTargets({
+        skipSensitiveRecommendation: true,
+      });
+
+      expect(recommended).toBeUndefined();
+      expect(skippedSensitive?.accountId).toBe(666);
+    });
+
+    it('still recommends a default account that is not sensitive', async () => {
+      setConfigAccounts([STANDARD]);
+      mockedGetConfigDefaultAccountIfExists.mockReturnValue(STANDARD);
+
+      const { recommended, skippedSensitive } = await discoverAccountTargets({
+        skipSensitiveRecommendation: true,
+      });
+
+      expect(recommended?.accountId).toBe(333);
+      expect(skippedSensitive).toBeUndefined();
+    });
+
+    it('still recommends a sensitive account the user named', async () => {
+      setConfigAccounts([SENSITIVE_STANDARD]);
+
+      const { recommended, skippedSensitive } = await discoverAccountTargets({
+        explicitAccount: 666,
+        skipSensitiveRecommendation: true,
+      });
+
+      expect(recommended?.accountId).toBe(666);
+      expect(skippedSensitive).toBeUndefined();
+    });
+
+    it('still recommends a sensitive profile the user named', async () => {
+      setConfigAccounts([SENSITIVE_STANDARD, SANDBOX]);
+      setProfiles({ prod: 666, qa: 111 });
+
+      const { recommended, skippedSensitive } = await discoverAccountTargets({
+        profileName: 'prod',
+        projectDir: PROJECT_DIR,
+        projectConfig: PROJECT_CONFIG,
+        skipSensitiveRecommendation: true,
+      });
+
+      expect(recommended?.accountId).toBe(666);
+      expect(skippedSensitive).toBeUndefined();
+    });
+
+    it('does not recommend the only profile when its account is sensitive and no profile was named', async () => {
+      setConfigAccounts([SENSITIVE_STANDARD]);
+      setProfiles({ prod: 666 });
+
+      const { recommended, skippedSensitive } = await discoverAccountTargets({
+        projectDir: PROJECT_DIR,
+        projectConfig: PROJECT_CONFIG,
+        skipSensitiveRecommendation: true,
+      });
+
+      expect(recommended).toBeUndefined();
+      expect(skippedSensitive?.accountId).toBe(666);
+    });
+  });
+
   describe('errors', () => {
     it('throws when an explicit account is not in config', async () => {
       setConfigAccounts([]);

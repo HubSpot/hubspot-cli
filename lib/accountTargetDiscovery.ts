@@ -126,6 +126,33 @@ function resolveProfileRecommendation(
   return undefined;
 }
 
+function isSensitiveCandidate(candidate: AccountTargetCandidate): boolean {
+  return getConfigAccountIfExists(candidate.accountId)?.sensitive === true;
+}
+
+// A recommendation is the account a tool picks for the user, so a sensitive
+// account is only kept when the user named it (an explicit account or profile).
+function withoutSensitiveRecommendation(
+  result: DiscoverAccountTargetsResult,
+  { skipSensitiveRecommendation, profileName }: DiscoverAccountTargetsOptions
+): DiscoverAccountTargetsResult {
+  const { candidates, recommended } = result;
+  if (!skipSensitiveRecommendation || !recommended) {
+    return result;
+  }
+
+  const namedByUser =
+    recommended.source === ACCOUNT_TARGET_SELECTION_SOURCES.EXPLICIT_ACCOUNT ||
+    (recommended.source === ACCOUNT_TARGET_SELECTION_SOURCES.PROFILE &&
+      Boolean(profileName));
+
+  if (namedByUser || !isSensitiveCandidate(recommended)) {
+    return result;
+  }
+
+  return { candidates, skippedSensitive: recommended };
+}
+
 type NonProfileInputs = {
   explicitCandidate?: AccountTargetCandidate;
   envCandidate?: AccountTargetCandidate;
@@ -174,8 +201,10 @@ function resolveNonProfileRecommendation({
  *
  * Takes plain options (not yargs argv) and never prompts or exits, so both the
  * CLI and MCP can call it. `recommended` is omitted when no account is the
- * obvious choice (for example, several profiles). Throws when an explicit
- * account is provided but not found in the config.
+ * obvious choice (for example, several profiles). With
+ * `skipSensitiveRecommendation`, a sensitive account the user did not name is
+ * not recommended and is returned as `skippedSensitive` instead. Throws when an
+ * explicit account is provided but not found in the config.
  */
 export async function discoverAccountTargets(
   options: DiscoverAccountTargetsOptions = {}
@@ -189,13 +218,16 @@ export async function discoverAccountTargets(
       projectConfig
     );
     if (profileCandidates.length > 0) {
-      return {
-        candidates: dedupeByAccountId(profileCandidates),
-        recommended: resolveProfileRecommendation(
-          profileCandidates,
-          profileName
-        ),
-      };
+      return withoutSensitiveRecommendation(
+        {
+          candidates: dedupeByAccountId(profileCandidates),
+          recommended: resolveProfileRecommendation(
+            profileCandidates,
+            profileName
+          ),
+        },
+        options
+      );
     }
   }
 
@@ -261,16 +293,19 @@ export async function discoverAccountTargets(
     }
   }
 
-  return {
-    candidates: dedupeByAccountId(ordered),
-    recommended: resolveNonProfileRecommendation({
-      explicitCandidate,
-      envCandidate,
-      linkedCandidates,
-      linkedDefaultAccountId: directoryIsLinked
-        ? settings.localDefaultAccount
-        : undefined,
-      defaultCandidate,
-    }),
-  };
+  return withoutSensitiveRecommendation(
+    {
+      candidates: dedupeByAccountId(ordered),
+      recommended: resolveNonProfileRecommendation({
+        explicitCandidate,
+        envCandidate,
+        linkedCandidates,
+        linkedDefaultAccountId: directoryIsLinked
+          ? settings.localDefaultAccount
+          : undefined,
+        defaultCandidate,
+      }),
+    },
+    options
+  );
 }
