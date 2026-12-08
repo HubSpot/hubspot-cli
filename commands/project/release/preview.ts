@@ -9,6 +9,7 @@ import { isPromptExitError } from '../../../lib/errors/PromptExitError.js';
 import { getProjectConfig } from '../../../lib/projects/config.js';
 import { confirmPrompt } from '../../../lib/prompts/promptUtils.js';
 import { EXIT_CODES } from '../../../lib/enums/exitCodes.js';
+import { confirmSensitiveAccountOperation } from '../../../lib/sensitiveAccount.js';
 import { uiLogger } from '../../../lib/ui/logger.js';
 import {
   CommonArgs,
@@ -19,7 +20,7 @@ import {
   YargsCommandModule,
 } from '../../../types/Yargs.js';
 import { makeYargsBuilder } from '../../../lib/yargsUtils.js';
-import { commands } from '../../../lang/en.js';
+import { commands, lib } from '../../../lang/en.js';
 import { makeWrappedYargsHandler } from '../../../lib/yargs/makeWrappedYargsHandler.js';
 import { ProjectPollResult } from '../../../types/Projects.js';
 import {
@@ -79,6 +80,20 @@ async function handler(
     return exit(EXIT_CODES.ERROR);
   }
   const projectName = projectConfig.name;
+
+  await confirmSensitiveAccountOperation({
+    accountId: derivedAccountId,
+    operation: lib.sensitiveAccount.operations.projectReleasePreview,
+    formatOutputAsJson: Boolean(formatOutputAsJson),
+  });
+
+  if (targetPortalId && targetPortalId !== derivedAccountId) {
+    await confirmSensitiveAccountOperation({
+      accountId: targetPortalId,
+      operation: lib.sensitiveAccount.operations.projectReleasePreview,
+      formatOutputAsJson: Boolean(formatOutputAsJson),
+    });
+  }
 
   let buildId: number | null | undefined;
 

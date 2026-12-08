@@ -15,6 +15,13 @@ export const account = z
     'Optional: the HubSpot account ID or name to use. If omitted and several accounts are available, you will be asked to choose.'
   );
 
+export const accountToChange = z
+  .string()
+  .optional()
+  .describe(
+    'Optional: the HubSpot account ID or name to act on. Only set this when the user names an account, or when a result asks you to pass one after the user chose it. NEVER pick an account on your own. Projects that use profiles take the account from the profile, so the tool rejects this argument for them. If omitted, the tool uses the default account and asks the user to choose another when the default is a sensitive account.'
+  );
+
 export const confirmProductionAccount = z
   .optional(z.boolean())
   .describe(

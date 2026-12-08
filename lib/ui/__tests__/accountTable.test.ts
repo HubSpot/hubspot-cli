@@ -8,6 +8,7 @@ import { getAllConfigAccounts } from '@hubspot/local-dev-lib/config';
 import { isSandbox, isDeveloperTestAccount } from '../../accountTypes.js';
 import { renderTable } from '../../../ui/render.js';
 import { uiLogger } from '../logger.js';
+import { lib } from '../../../lang/en.js';
 import {
   sortAndMapAccounts,
   getAccountData,
@@ -132,6 +133,24 @@ describe('lib/ui/accountTable', () => {
       );
       expect(result[0][1]).toBe('100');
       expect(result[0][2]).toBe('personalaccesskey');
+    });
+
+    it('should tag sensitive accounts', () => {
+      const mapped = {
+        '100': [{ ...STANDARD_ACCOUNT, sensitive: true }],
+      };
+      const result = getAccountData(mapped);
+
+      expect(result[0][0]).toMatch(
+        new RegExp(`\\[${lib.sensitiveAccount.tag}\\]$`)
+      );
+    });
+
+    it('should not tag accounts that are not sensitive', () => {
+      const mapped = { '100': [STANDARD_ACCOUNT] };
+      const result = getAccountData(mapped);
+
+      expect(result[0][0]).not.toContain(lib.sensitiveAccount.tag);
     });
 
     it('should prefix child sandbox accounts with arrow when parent exists', () => {

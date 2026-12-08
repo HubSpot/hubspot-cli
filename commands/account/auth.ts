@@ -43,6 +43,7 @@ type AccountAuthArgs = CommonArgs &
     default?: boolean;
     name?: string;
     useDefaultName?: boolean;
+    sensitive?: boolean;
     link?: boolean;
   };
 
@@ -56,6 +57,7 @@ async function handler(
     default: setAsDefaultAccount,
     name: accountName,
     useDefaultName: useDefaultAccountName,
+    sensitive,
     link,
     formatOutputAsJson,
     addJsonOutput,
@@ -88,6 +90,7 @@ async function handler(
     setAsDefaultAccount,
     accountName,
     useDefaultAccountName,
+    sensitive,
   });
 
   if (!updatedConfig) {
@@ -159,6 +162,10 @@ function accountAuthBuilder(yargs: Argv): Argv<AccountAuthArgs> {
     },
     'use-default-name': {
       describe: commands.account.subcommands.auth.options.useDefaultName,
+      type: 'boolean',
+    },
+    sensitive: {
+      describe: commands.account.subcommands.auth.options.sensitive,
       type: 'boolean',
     },
     link: {

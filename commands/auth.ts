@@ -17,6 +17,7 @@ import {
 } from '@hubspot/local-dev-lib/personalAccessKey';
 import {
   updateConfigAccount,
+  getConfigAccountIfExists,
   getConfigFilePath,
   globalConfigFileExists,
 } from '@hubspot/local-dev-lib/config';
@@ -35,7 +36,7 @@ import { trackAuthAction } from '../lib/usageTracking.js';
 import { authenticateWithOauth } from '../lib/oauth.js';
 import { EXIT_CODES } from '../lib/enums/exitCodes.js';
 import { uiDeprecatedTag, logUiFeatureHighlight } from '../lib/ui/index.js';
-import { logError } from '../lib/errorHandlers/index.js';
+import { logError, debugError } from '../lib/errorHandlers/index.js';
 import { isPromptExitError } from '../lib/errors/PromptExitError.js';
 import {
   AccountArgs,
@@ -72,6 +73,15 @@ type AuthArgs = CommonArgs &
     authType?: string;
     disableTracking: boolean;
   } & { personalAccessKey?: string };
+
+function getExistingSensitiveFlag(accountId: number): boolean | undefined {
+  try {
+    return getConfigAccountIfExists(accountId)?.sensitive;
+  } catch (error) {
+    debugError(error);
+    return undefined;
+  }
+}
 
 async function handler(args: ArgumentsCamelCase<AuthArgs>): Promise<void> {
   const {
@@ -141,6 +151,7 @@ async function handler(args: ArgumentsCamelCase<AuthArgs>): Promise<void> {
         accountId: configData.accountId,
         authType: OAUTH_AUTH_METHOD.value,
         env,
+        sensitive: getExistingSensitiveFlag(configData.accountId),
         auth: {
           clientId: configData.clientId,
           clientSecret: configData.clientSecret,

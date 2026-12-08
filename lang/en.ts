@@ -217,7 +217,12 @@ export const commands = {
           name: 'Set a name for the account in the CLI config (cannot contain spaces)',
           useDefaultName:
             'Use the account name derived from the HubSpot portal name',
+          sensitive: `Flag the account as sensitive. Commands that change a project always ask for confirmation on sensitive accounts, even when ${uiCommandReference('--force')} is passed, and the upload and deploy MCP tools will not run against them.`,
           link: 'Link the authenticated account to the current directory',
+        },
+        warnings: {
+          sensitiveFlagKept: (accountId: number) =>
+            `${uiAccountDescription(accountId)} is flagged as sensitive, so authenticating it did not remove the flag. Run ${uiCommandReference('hs account unmark-sensitive')} to remove it. That command asks you to confirm.`,
         },
         errors: {
           invalidAccountIdProvided: `--account must be a number.`,
@@ -275,6 +280,63 @@ export const commands = {
             `Account "${chalk.bold(name)}" successfully renamed to "${chalk.bold(newName)}"${nameWasSanitized ? ' (Sanitized to remove invalid characters)' : ''}.`,
         },
       },
+      markSensitive: {
+        describe:
+          'Flag an account as sensitive to require confirmation for project changes.',
+        verboseDescribe: `Flag an account as sensitive. On a sensitive account, commands that change a project, such as ${uiCommandReference('hs project upload')}, ${uiCommandReference('hs project deploy')} and ${uiCommandReference('hs project delete')}, always ask for confirmation, even when ${uiCommandReference('--force')} is passed. They fail instead of asking when there is no terminal or when ${uiCommandReference('--json')} is used. The MCP tools that upload and deploy projects refuse to run against a sensitive account, so run those commands yourself in a terminal.\n\nThe flag is saved to your config file. Use ${uiCommandReference('hs account unmark-sensitive')} to remove it.`,
+        options: {
+          account: {
+            describe: 'Account name or id to flag as sensitive',
+          },
+        },
+        prompts: {
+          selectAccount: 'Select an account to flag as sensitive',
+        },
+        examples: {
+          default: 'Select a HubSpot account to flag as sensitive',
+          byName: 'Flag the account "MyAccount" as sensitive',
+        },
+        logs: {
+          alreadySensitive: (accountId: number) =>
+            `${uiAccountDescription(accountId)} is already flagged as sensitive.`,
+        },
+        success: {
+          marked: (accountId: number) =>
+            `Flagged ${uiAccountDescription(accountId)} as sensitive. Commands that change a project will always ask for confirmation, even when ${uiCommandReference('--force')} is passed. The upload and deploy MCP tools will not run against it.`,
+        },
+      },
+      unmarkSensitive: {
+        describe: 'Remove the sensitive flag from an account.',
+        verboseDescribe: `Remove the sensitive flag from an account. Commands that change a project then treat it like any other account.\n\nBecause this lowers protection, the command always asks you to confirm. It has no ${uiCommandReference('--force')} option, and it exits with an error when it can't prompt, such as in a script.`,
+        options: {
+          account: {
+            describe: 'Account name or id to remove the sensitive flag from',
+          },
+        },
+        prompts: {
+          selectAccount: 'Select an account to remove the sensitive flag from',
+        },
+        examples: {
+          default: 'Select a HubSpot account to remove the sensitive flag from',
+          byName: 'Remove the sensitive flag from the account "MyAccount"',
+        },
+        logs: {
+          notSensitive: (accountId: number) =>
+            `${uiAccountDescription(accountId)} is not flagged as sensitive.`,
+        },
+        warnings: {
+          removesProtection: (accountId: number) =>
+            `Removing the sensitive flag means commands that change a project will no longer always ask for confirmation on ${uiAccountDescription(accountId)}.`,
+        },
+        errors: {
+          confirmationRequired: (accountId: number) =>
+            `Removing the sensitive flag needs your confirmation on ${uiAccountDescription(accountId)}. Run ${uiCommandReference('hs account unmark-sensitive')} in an interactive terminal to confirm.`,
+        },
+        success: {
+          unmarked: (accountId: number) =>
+            `Removed the sensitive flag from ${uiAccountDescription(accountId)}.`,
+        },
+      },
       use: {
         describe:
           'Set the Hubspot account to use as the default account. The default account can be overridden with the "--account" option.',
@@ -303,6 +365,8 @@ export const commands = {
           defaultAccountUpdated: (accountName: string) =>
             `Default account updated to "${accountName}"`,
         },
+        sensitiveAccountWarning: (accountName: string) =>
+          `"${accountName}" is flagged as a sensitive account. Commands that change a project will always ask for confirmation, even when ${uiCommandReference('--force')} is passed.`,
         linked: {
           editingLinkedDefault: (dir: string) =>
             `Editing the default linked account for this directory (not the global default):\n${indent(1)}${dir}`,
@@ -484,6 +548,7 @@ export const commands = {
             'Print information for the account in the config with name equal to "MyAccount"',
         },
         name: (name: string) => `${chalk.bold('Account name')}: ${name}`,
+        sensitive: `${chalk.bold('Sensitive')}: Yes (${uiCommandReference('--force')} cannot skip confirmation)`,
         scopeGroups: `${chalk.bold('Scopes available')}:`,
         linkedDefaultTitle: `${chalk.bold('Linked Default Account')}`,
         settingsPath: (path: string) => `Source: ${path}`,
@@ -4541,6 +4606,40 @@ export const lib = {
   linkedDirectory: {
     warning: (action: string, settingsPath: string) =>
       `This directory has linked accounts via ${settingsPath}. ${uiCommandReference(action)} modifies your global config, not the linked directory settings. Use ${uiCommandReference('hs account link')} to manage linked accounts.\n`,
+  },
+  sensitiveAccount: {
+    tag: 'sensitive',
+    operations: {
+      projectUpload: 'upload this project to',
+      projectUploadAndDeploy:
+        'upload this project, and deploy it if auto-deploy is on, to',
+      projectDeploy: 'deploy this project to',
+      projectDev:
+        'start local development, which can upload and deploy this project to',
+      projectDelete: 'delete this project from',
+      projectInstallApp: 'install an app from this project in',
+      projectInstallAppWithUpload:
+        'upload and deploy this project, then install its app, in',
+      projectReleaseCreate: 'create a release of this project on',
+      projectReleasePreview: 'preview a release of this project on',
+      unmarkSensitive: 'remove the sensitive flag from',
+    },
+    errors: {
+      accountNotFound: (specifiedAccount: string, configPath: string) =>
+        `The account "${specifiedAccount}" could not be found in ${configPath}. Run ${uiCommandReference('hs account list')} to see your accounts.`,
+      accountRequired: (commandName: string) =>
+        `Specify an account name or ID, for example: ${uiCommandReference(`hs account ${commandName} MyAccount`)}`,
+      environmentConfig: `The sensitive flag can't be saved because your config comes from environment variables. Unset USE_ENVIRONMENT_HUBSPOT_CONFIG to use your config file.`,
+      confirmationRequired: (accountId: number) =>
+        `${uiAccountDescription(accountId)} is a sensitive account, so this command needs your confirmation and ${uiCommandReference('--force')} can't skip it. Run it in an interactive terminal to confirm.`,
+      confirmationRequiredJson: (accountId: number) =>
+        `${uiAccountDescription(accountId)} is a sensitive account, so this command needs your confirmation and ${uiCommandReference('--force')} can't skip it. Run it again without ${uiCommandReference('--json')} in an interactive terminal.`,
+    },
+    warning: (accountId: number) =>
+      `${uiAccountDescription(accountId)} is flagged as a sensitive account. The ${uiCommandReference('--force')} flag cannot be used to skip confirmation on sensitive accounts.`,
+    prompt: (operation: string, accountId: number) =>
+      `Are you sure you want to ${operation} ${uiAccountDescription(accountId)}?`,
+    cancelled: 'Operation cancelled.',
   },
   parsing: {
     unableToParseStringToNumber: 'Unable to parse string to number',

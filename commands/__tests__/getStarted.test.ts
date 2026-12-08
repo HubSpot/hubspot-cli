@@ -23,6 +23,9 @@ import { showMcpPromotionNudge } from '../../lib/mcp/promotion.js';
 import { logLinkHintForNewProject } from '../../lib/link/linkUtils.js';
 import { handleProjectUpload } from '../../lib/projects/upload.js';
 import { fetchPublicAppsForPortal } from '@hubspot/local-dev-lib/api/appsDev';
+import { confirmSensitiveAccountOperation } from '../../lib/sensitiveAccount.js';
+import { PromptExitError } from '../../lib/errors/PromptExitError.js';
+import { lib } from '../../lang/en.js';
 
 vi.mock('../../lib/prompts/promptUtils');
 vi.mock('../../lib/prompts/projectNameAndDestPrompt');
@@ -37,6 +40,7 @@ vi.mock('../../lib/link/linkUtils.js', async importOriginal => {
 });
 vi.mock('../../lib/dependencyManagement');
 vi.mock('../../lib/projects/upload.js');
+vi.mock('../../lib/sensitiveAccount.js');
 vi.mock('../../lib/projects/pollProjectBuildAndDeploy.js');
 vi.mock('@hubspot/local-dev-lib/api/appsDev');
 vi.mock('@hubspot/local-dev-lib/config');
@@ -285,6 +289,130 @@ describe('commands/get-started', () => {
         await getStartedCommand.handler(mockArgs);
 
         expect(mockedShowMcpPromotionNudge).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('sensitive account', () => {
+      const mockedConfirmSensitiveAccountOperation = vi.mocked(
+        confirmSensitiveAccountOperation
+      );
+      const mockedHandleProjectUpload = vi.mocked(handleProjectUpload);
+      const mockedFetchPublicAppsForPortal = vi.mocked(
+        fetchPublicAppsForPortal
+      );
+      const declined = new PromptExitError(
+        lib.sensitiveAccount.cancelled,
+        EXIT_CODES.SUCCESS
+      );
+      let originalBrowser: string | undefined;
+
+      beforeEach(() => {
+        originalBrowser = process.env.BROWSER;
+        process.env.BROWSER = 'none';
+        (promptUser as MockedFunction<typeof promptUser>).mockReset();
+        (getProjectConfig as MockedFunction<typeof getProjectConfig>)
+          .mockReset()
+          .mockImplementationOnce(() => {
+            throw new Error('Not in a project');
+          })
+          .mockReturnValue({
+            projectConfig: {
+              name: 'test-project',
+              srcDir: 'src',
+              platformVersion: '2026.03',
+            },
+            projectDir: '/path/to/project',
+          });
+        mockedConfirmSensitiveAccountOperation.mockResolvedValue(undefined);
+        mockedHandleProjectUpload.mockResolvedValue({
+          result: { isAutoDeployEnabled: false },
+          uploadError: null,
+        });
+        mockedFetchPublicAppsForPortal.mockResolvedValue({
+          data: { results: [{ id: 1, createdAt: Date.now() }] },
+        } as Awaited<ReturnType<typeof fetchPublicAppsForPortal>>);
+        (
+          getGetStartedFlow as MockedFunction<typeof getGetStartedFlow>
+        ).mockImplementation(() => null);
+        (
+          renderInteractive as MockedFunction<typeof renderInteractive>
+        ).mockResolvedValue(undefined);
+      });
+
+      afterEach(() => {
+        if (originalBrowser === undefined) {
+          Reflect.deleteProperty(process.env, 'BROWSER');
+        } else {
+          process.env.BROWSER = originalBrowser;
+        }
+        (promptUser as MockedFunction<typeof promptUser>).mockReset();
+        (
+          getProjectConfig as MockedFunction<typeof getProjectConfig>
+        ).mockReset();
+        mockedConfirmSensitiveAccountOperation.mockReset();
+      });
+
+      it('should confirm before uploading the new project', async () => {
+        (promptUser as MockedFunction<typeof promptUser>)
+          .mockResolvedValueOnce({ default: GET_STARTED_OPTIONS.APP })
+          .mockResolvedValueOnce({ shouldUpload: true });
+
+        await getStartedCommand.handler(mockArgs);
+
+        expect(mockedConfirmSensitiveAccountOperation).toHaveBeenCalledWith({
+          accountId: mockArgs.derivedAccountId,
+          operation: lib.sensitiveAccount.operations.projectUploadAndDeploy,
+        });
+        expect(
+          mockedConfirmSensitiveAccountOperation.mock.invocationCallOrder[0]
+        ).toBeLessThan(mockedHandleProjectUpload.mock.invocationCallOrder[0]);
+      });
+
+      it('should not upload when the confirmation is declined', async () => {
+        (promptUser as MockedFunction<typeof promptUser>)
+          .mockResolvedValueOnce({ default: GET_STARTED_OPTIONS.APP })
+          .mockResolvedValueOnce({ shouldUpload: true });
+        mockedConfirmSensitiveAccountOperation.mockRejectedValue(declined);
+
+        await getStartedCommand.handler(mockArgs);
+
+        expect(mockedHandleProjectUpload).not.toHaveBeenCalled();
+        expect(process.exit).toHaveBeenCalledWith(EXIT_CODES.SUCCESS);
+      });
+
+      it('should not ask when the user chooses not to upload', async () => {
+        (promptUser as MockedFunction<typeof promptUser>)
+          .mockResolvedValueOnce({ default: GET_STARTED_OPTIONS.APP })
+          .mockResolvedValueOnce({ shouldUpload: false });
+
+        await getStartedCommand.handler(mockArgs);
+
+        expect(mockedConfirmSensitiveAccountOperation).not.toHaveBeenCalled();
+        expect(mockedHandleProjectUpload).not.toHaveBeenCalled();
+      });
+
+      it('should confirm before the v2 flow starts', async () => {
+        await getStartedCommand.handler({ ...mockArgs, v2: true });
+
+        expect(mockedConfirmSensitiveAccountOperation).toHaveBeenCalledWith({
+          accountId: mockArgs.derivedAccountId,
+          operation: lib.sensitiveAccount.operations.projectUploadAndDeploy,
+        });
+        expect(
+          mockedConfirmSensitiveAccountOperation.mock.invocationCallOrder[0]
+        ).toBeLessThan(
+          (renderInteractive as MockedFunction<typeof renderInteractive>).mock
+            .invocationCallOrder[0]
+        );
+      });
+
+      it('should not start the v2 flow when the confirmation is declined', async () => {
+        mockedConfirmSensitiveAccountOperation.mockRejectedValue(declined);
+
+        await getStartedCommand.handler({ ...mockArgs, v2: true });
+
+        expect(renderInteractive).not.toHaveBeenCalled();
+        expect(process.exit).toHaveBeenCalledWith(EXIT_CODES.SUCCESS);
       });
     });
 

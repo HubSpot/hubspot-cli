@@ -5,7 +5,8 @@ import open from 'open';
 import path from 'path';
 import { Argv, ArgumentsCamelCase } from 'yargs';
 
-import { commands } from '../lang/en.js';
+import { commands, lib } from '../lang/en.js';
+import { confirmSensitiveAccountOperation } from '../lib/sensitiveAccount.js';
 import {
   GET_STARTED_OPTIONS,
   HUBSPOT_PROJECT_COMPONENTS_GITHUB_PATH,
@@ -70,6 +71,11 @@ async function handler(
   const accountName = uiAccountDescription(derivedAccountId);
 
   if (args.v2) {
+    await confirmSensitiveAccountOperation({
+      accountId: derivedAccountId,
+      operation: lib.sensitiveAccount.operations.projectUploadAndDeploy,
+    });
+
     try {
       await runGetStartedV2({
         ...args,
@@ -260,6 +266,11 @@ async function handler(
     );
 
     if (shouldUpload) {
+      await confirmSensitiveAccountOperation({
+        accountId: derivedAccountId,
+        operation: lib.sensitiveAccount.operations.projectUploadAndDeploy,
+      });
+
       try {
         // Get the project config for the newly created project
         let newProjectConfig;

@@ -122,6 +122,18 @@ describe('lib/middleware/commandTargetingUtils', () => {
       const result = shouldRunAccountValidationForCommand(['project', 'lint']);
       expect(result).toBe(false);
     });
+
+    it.each(['mark-sensitive', 'unmark-sensitive'])(
+      'should return false for account %s so an account with a broken credential can still be updated',
+      subcommand => {
+        expect(
+          shouldRunAccountValidationForCommand(['account', subcommand])
+        ).toBe(false);
+        expect(
+          shouldRunAccountValidationForCommand(['accounts', subcommand])
+        ).toBe(false);
+      }
+    );
   });
 
   describe('shouldRunConfigValidationForCommand()', () => {

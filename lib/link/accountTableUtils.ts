@@ -3,6 +3,7 @@ import { getConfigAccountIfExists } from '@hubspot/local-dev-lib/config';
 import chalk from 'chalk';
 import { commands } from '../../lang/en.js';
 import { indent } from '../ui/index.js';
+import { formatSensitiveAccountTag } from '../sensitiveAccountTag.js';
 import { INK_COLORS } from '../../ui/styles.js';
 
 export interface AccountRow {
@@ -20,6 +21,9 @@ export function buildAccountRow(
   if (account && account.accountType) {
     const typeStr = HUBSPOT_ACCOUNT_TYPE_STRINGS[account.accountType];
     name = `${account.name} [${typeStr}]`;
+  }
+  if (account) {
+    name = `${name}${formatSensitiveAccountTag(account)}`;
   }
   if (isDefault) {
     name = `${name} (default)`;

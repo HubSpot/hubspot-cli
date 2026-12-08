@@ -41,9 +41,11 @@ export type DiscoverAccountTargetsOptions = {
   profileName?: string;
   projectDir?: string | null;
   projectConfig?: ProjectConfig | null;
+  skipSensitiveRecommendation?: boolean;
 };
 
 export type DiscoverAccountTargetsResult = {
   candidates: AccountTargetCandidate[];
   recommended?: AccountTargetCandidate;
+  skippedSensitive?: AccountTargetCandidate;
 };

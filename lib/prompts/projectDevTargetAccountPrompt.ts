@@ -14,6 +14,10 @@ import { promptUser } from './promptUtils.js';
 import { lib } from '../../lang/en.js';
 import { uiLogger } from '../ui/logger.js';
 import { uiAccountDescription } from '../ui/index.js';
+import {
+  formatSensitiveAccountTag,
+  formatSensitiveAccountTagForId,
+} from '../sensitiveAccountTag.js';
 import { isSandbox } from '../accountTypes.js';
 import { PromptChoices } from '../../types/Prompts.js';
 import { PromptExitError } from '../errors/PromptExitError.js';
@@ -29,7 +33,7 @@ function mapNestedAccount(accountConfig: HubSpotConfigAccount): {
 } {
   const parentAccountId = accountConfig.parentAccountId ?? null;
   return {
-    name: uiAccountDescription(accountConfig.accountId, false),
+    name: `${uiAccountDescription(accountConfig.accountId, false)}${formatSensitiveAccountTag(accountConfig)}`,
     value: {
       targetAccountId: accountConfig.accountId,
       createNestedAccount: false,
@@ -43,7 +47,7 @@ function getNonConfigDeveloperTestAccountName(
 ): string {
   return `${account.accountName} [${
     HUBSPOT_ACCOUNT_TYPE_STRINGS[HUBSPOT_ACCOUNT_TYPES.DEVELOPER_TEST]
-  }] (${account.id})`;
+  }] (${account.id})${formatSensitiveAccountTagForId(account.id)}`;
 }
 
 export type ProjectDevTargetAccountPromptResponse = {
@@ -219,7 +223,7 @@ async function selectTargetAccountPrompt(
       type: 'list',
       message: lib.prompts.projectDevTargetAccountPrompt.promptMessage(
         accountType,
-        uiAccountDescription(accountId)
+        `${uiAccountDescription(accountId)}${formatSensitiveAccountTagForId(accountId)}`
       ),
       choices,
       loop: false,

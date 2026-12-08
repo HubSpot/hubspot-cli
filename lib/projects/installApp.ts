@@ -64,6 +64,7 @@ type ConfirmInstallAppOptions = {
   targetAccountId: number;
   force: boolean;
   needsReinstall: boolean;
+  alreadyConfirmed?: boolean;
 };
 
 type InstallStaticAuthAppOptions = {
@@ -87,6 +88,7 @@ type UploadAndDeployOptions = {
   profile: string | undefined;
   force: boolean;
   formatOutputAsJson: boolean;
+  beforeUpload?: () => Promise<void>;
 };
 
 export async function resolveProjectAccountId(
@@ -237,6 +239,8 @@ async function offerUploadAndDeploy(
       return false;
     }
   }
+
+  await options.beforeUpload?.();
 
   try {
     const { result, uploadError } =
@@ -404,6 +408,7 @@ export async function confirmInstallAppAction({
   targetAccountId,
   force,
   needsReinstall,
+  alreadyConfirmed = false,
 }: ConfirmInstallAppOptions): Promise<boolean> {
   if (force) {
     return true;
@@ -414,7 +419,15 @@ export async function confirmInstallAppAction({
       commands.project.installApp.outdatedScopes(appName, targetAccountId)
     );
 
+    if (alreadyConfirmed) {
+      return true;
+    }
+
     return confirmPrompt(commands.project.installApp.reinstallPrompt);
+  }
+
+  if (alreadyConfirmed) {
+    return true;
   }
 
   return confirmPrompt(

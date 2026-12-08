@@ -25,6 +25,7 @@ import {
 import {
   useExistingDevTestAccount,
   createDeveloperTestAccountForLocalDev,
+  createSandboxForLocalDev,
   selectAccountTypePrompt,
 } from '../../../lib/projects/localDev/helpers/account.js';
 import {
@@ -47,7 +48,10 @@ import {
 } from '../../../lib/accountTypes.js';
 import { logUiLine } from '../../../lib/ui/index.js';
 import { uiLogger } from '../../../lib/ui/logger.js';
-import { commands } from '../../../lang/en.js';
+import { commands, lib } from '../../../lang/en.js';
+import { PromptExitError } from '../../../lib/errors/PromptExitError.js';
+import { EXIT_CODES } from '../../../lib/enums/exitCodes.js';
+import { confirmSensitiveAccountOperation } from '../../../lib/sensitiveAccount.js';
 import { unifiedProjectDevFlow } from '../dev/unifiedFlow.js';
 import { ENVIRONMENTS } from '@hubspot/local-dev-lib/constants/environments';
 import { Mock, vi, Mocked } from 'vitest';
@@ -77,6 +81,7 @@ vi.mock('../../../lib/projects/localDev/LocalDevProcess');
 vi.mock('../../../lib/projects/localDev/LocalDevWatcher');
 vi.mock('../../../lib/projects/localDev/LocalDevWebsocketServer');
 vi.mock('../../../lib/process');
+vi.mock('../../../lib/sensitiveAccount.js');
 vi.mock('../../../lib/accountTypes');
 vi.mock('../../../lib/ui');
 vi.mock('@hubspot/local-dev-lib/config/hsSettings');
@@ -179,6 +184,7 @@ describe('unifiedProjectDevFlow', () => {
       project: mockProject,
     });
     (SpinniesManager.init as Mock).mockImplementation(() => {});
+    (confirmSensitiveAccountOperation as Mock).mockResolvedValue(undefined);
     (LocalDevProcess as Mock).mockImplementation(function () {
       return mockLocalDevProcess;
     });
@@ -197,6 +203,157 @@ describe('unifiedProjectDevFlow', () => {
     (getServerPortByInstanceId as Mock).mockRejectedValue(
       new Error('No server running')
     );
+  });
+
+  describe('sensitive account', () => {
+    const flowArgs = {
+      args: mockArgs,
+      targetProjectAccountId: mockTargetProjectAccountId,
+      providedTargetTestingAccountId: mockProvidedTargetTestingAccountId,
+      projectConfig: mockProjectConfig,
+      projectDir: mockProjectDir,
+    };
+
+    it('should confirm on the project account before checking whether the project exists', async () => {
+      await unifiedProjectDevFlow(flowArgs);
+
+      expect(confirmSensitiveAccountOperation).toHaveBeenCalledWith({
+        accountId: mockTargetProjectAccountId,
+        operation: lib.sensitiveAccount.operations.projectDev,
+      });
+      expect(
+        (confirmSensitiveAccountOperation as Mock).mock.invocationCallOrder[0]
+      ).toBeLessThan((ensureProjectExists as Mock).mock.invocationCallOrder[0]);
+    });
+
+    it('should only confirm on the project account when the testing account is a different account', async () => {
+      await unifiedProjectDevFlow(flowArgs);
+
+      expect(confirmSensitiveAccountOperation).toHaveBeenCalledTimes(1);
+      expect(confirmSensitiveAccountOperation).toHaveBeenCalledWith({
+        accountId: mockTargetProjectAccountId,
+        operation: lib.sensitiveAccount.operations.projectDev,
+      });
+    });
+
+    it('should confirm after the testing account is selected', async () => {
+      (selectAccountTypePrompt as Mock).mockResolvedValue(
+        HUBSPOT_ACCOUNT_TYPES.DEVELOPMENT_SANDBOX
+      );
+      (selectSandboxTargetAccountPrompt as Mock).mockResolvedValue({
+        targetAccountId: mockProvidedTargetTestingAccountId,
+        createNestedAccount: false,
+      });
+
+      await unifiedProjectDevFlow({
+        ...flowArgs,
+        providedTargetTestingAccountId: undefined,
+      });
+
+      expect(
+        (selectSandboxTargetAccountPrompt as Mock).mock.invocationCallOrder[0]
+      ).toBeLessThan(
+        (confirmSensitiveAccountOperation as Mock).mock.invocationCallOrder[0]
+      );
+      expect(confirmSensitiveAccountOperation).toHaveBeenCalledTimes(1);
+    });
+
+    it('should confirm once before creating a developer test account under the project account', async () => {
+      (selectAccountTypePrompt as Mock).mockResolvedValue(
+        HUBSPOT_ACCOUNT_TYPES.DEVELOPER_TEST
+      );
+      (selectDeveloperTestTargetAccountPrompt as Mock).mockResolvedValue({
+        createNestedAccount: true,
+      });
+      (createDeveloperTestAccountForLocalDev as Mock).mockResolvedValue(999);
+
+      await unifiedProjectDevFlow({
+        ...flowArgs,
+        providedTargetTestingAccountId: undefined,
+      });
+
+      expect(confirmSensitiveAccountOperation).toHaveBeenCalledTimes(1);
+      expect(
+        (confirmSensitiveAccountOperation as Mock).mock.invocationCallOrder[0]
+      ).toBeLessThan(
+        (createDeveloperTestAccountForLocalDev as Mock).mock
+          .invocationCallOrder[0]
+      );
+    });
+
+    it('should confirm once before creating a sandbox under the project account', async () => {
+      (selectAccountTypePrompt as Mock).mockResolvedValue(
+        HUBSPOT_ACCOUNT_TYPES.DEVELOPMENT_SANDBOX
+      );
+      (selectSandboxTargetAccountPrompt as Mock).mockResolvedValue({
+        createNestedAccount: true,
+      });
+      (createSandboxForLocalDev as Mock).mockResolvedValue(888);
+
+      await unifiedProjectDevFlow({
+        ...flowArgs,
+        providedTargetTestingAccountId: undefined,
+      });
+
+      expect(confirmSensitiveAccountOperation).toHaveBeenCalledTimes(1);
+      expect(
+        (confirmSensitiveAccountOperation as Mock).mock.invocationCallOrder[0]
+      ).toBeLessThan(
+        (createSandboxForLocalDev as Mock).mock.invocationCallOrder[0]
+      );
+    });
+
+    it('should not create a developer test account when the confirmation is declined', async () => {
+      (selectAccountTypePrompt as Mock).mockResolvedValue(
+        HUBSPOT_ACCOUNT_TYPES.DEVELOPER_TEST
+      );
+      (selectDeveloperTestTargetAccountPrompt as Mock).mockResolvedValue({
+        createNestedAccount: true,
+      });
+      (confirmSensitiveAccountOperation as Mock).mockRejectedValue(
+        new PromptExitError(lib.sensitiveAccount.cancelled, EXIT_CODES.SUCCESS)
+      );
+
+      await expect(
+        unifiedProjectDevFlow({
+          ...flowArgs,
+          providedTargetTestingAccountId: undefined,
+        })
+      ).rejects.toBeInstanceOf(PromptExitError);
+      expect(createDeveloperTestAccountForLocalDev).not.toHaveBeenCalled();
+    });
+
+    it('should not create a sandbox when the confirmation is declined', async () => {
+      (selectAccountTypePrompt as Mock).mockResolvedValue(
+        HUBSPOT_ACCOUNT_TYPES.DEVELOPMENT_SANDBOX
+      );
+      (selectSandboxTargetAccountPrompt as Mock).mockResolvedValue({
+        createNestedAccount: true,
+      });
+      (confirmSensitiveAccountOperation as Mock).mockRejectedValue(
+        new PromptExitError(lib.sensitiveAccount.cancelled, EXIT_CODES.SUCCESS)
+      );
+
+      await expect(
+        unifiedProjectDevFlow({
+          ...flowArgs,
+          providedTargetTestingAccountId: undefined,
+        })
+      ).rejects.toBeInstanceOf(PromptExitError);
+      expect(createSandboxForLocalDev).not.toHaveBeenCalled();
+    });
+
+    it('should not check the project or start local development when the confirmation is declined', async () => {
+      (confirmSensitiveAccountOperation as Mock).mockRejectedValue(
+        new PromptExitError(lib.sensitiveAccount.cancelled, EXIT_CODES.SUCCESS)
+      );
+
+      await expect(unifiedProjectDevFlow(flowArgs)).rejects.toBeInstanceOf(
+        PromptExitError
+      );
+      expect(ensureProjectExists).not.toHaveBeenCalled();
+      expect(LocalDevProcess).not.toHaveBeenCalled();
+    });
   });
 
   describe('successful flow', () => {

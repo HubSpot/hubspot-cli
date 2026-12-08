@@ -1,4 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { getConfigAccountIfExists } from '@hubspot/local-dev-lib/config';
+import { HubSpotConfigAccount } from '@hubspot/local-dev-lib/types/Accounts';
 import * as profileParsing from '@hubspot/project-parsing-lib/profiles';
 import {
   generateProfilePromptOption,
@@ -8,6 +10,7 @@ import * as promptUtils from '../promptUtils.js';
 import * as projectProfiles from '../../projects/projectProfiles.js';
 import { lib } from '../../../lang/en.js';
 
+vi.mock('@hubspot/local-dev-lib/config');
 vi.mock('@hubspot/project-parsing-lib/profiles');
 vi.mock('../promptUtils');
 vi.mock('../../projects/projectProfiles');
@@ -15,6 +18,7 @@ vi.mock('../../projects/projectProfiles');
 const mockedGetAllHsProfiles = vi.mocked(profileParsing.getAllHsProfiles);
 const mockedListPrompt = vi.mocked(promptUtils.listPrompt);
 const mockedLoadProfile = vi.mocked(projectProfiles.loadProfile);
+const mockedGetConfigAccountIfExists = vi.mocked(getConfigAccountIfExists);
 
 describe('projectProfilePrompt', () => {
   const mockProjectDir = '/test/project';
@@ -30,6 +34,7 @@ describe('projectProfilePrompt', () => {
       accountId: 123456,
       variables: {},
     });
+    mockedGetConfigAccountIfExists.mockReturnValue(undefined);
   });
 
   it('should return profileName when provided', async () => {
@@ -95,6 +100,32 @@ describe('projectProfilePrompt', () => {
       choices: [
         { name: 'profile1 [123456]', value: 'profile1' },
         { name: 'profile2 [123456]', value: 'profile2' },
+      ],
+    });
+  });
+
+  it('should tag profiles whose account is sensitive', async () => {
+    mockedGetAllHsProfiles.mockResolvedValue(['profile1', 'profile2']);
+    mockedListPrompt.mockResolvedValue('profile1');
+    mockedLoadProfile.mockImplementation((_config, _dir, profileName) => ({
+      accountId: profileName === 'profile1' ? 111 : 222,
+      variables: {},
+    }));
+    mockedGetConfigAccountIfExists.mockImplementation(accountId =>
+      accountId === 111
+        ? ({ accountId: 111, sensitive: true } as HubSpotConfigAccount)
+        : undefined
+    );
+
+    await projectProfilePrompt(mockProjectDir, mockProjectConfig);
+
+    expect(mockedListPrompt).toHaveBeenCalledWith(expect.any(String), {
+      choices: [
+        {
+          name: `profile1 [111] [${lib.sensitiveAccount.tag}]`,
+          value: 'profile1',
+        },
+        { name: 'profile2 [222]', value: 'profile2' },
       ],
     });
   });

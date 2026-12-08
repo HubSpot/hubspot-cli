@@ -2,6 +2,7 @@ import path from 'path';
 import { getAllHsProfiles } from '@hubspot/project-parsing-lib/profiles';
 import { listPrompt } from './promptUtils.js';
 import { loadProfile } from '../projects/projectProfiles.js';
+import { formatSensitiveAccountTagForId } from '../sensitiveAccountTag.js';
 import { lib } from '../../lang/en.js';
 import { ProjectConfig } from '../../types/Projects.js';
 
@@ -23,7 +24,7 @@ export function generateProfilePromptOption(
 
   try {
     const profile = loadProfile(projectConfig, projectDir, profileName);
-    choice.name = `${profileName} [${profile.accountId}]`;
+    choice.name = `${profileName} [${profile.accountId}]${formatSensitiveAccountTagForId(profile.accountId)}`;
   } catch (e) {
     choice.name = `${profileName} [Invalid profile]`;
     choice.disabled = true;

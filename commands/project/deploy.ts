@@ -26,7 +26,8 @@ import {
 import { makeYargsBuilder } from '../../lib/yargsUtils.js';
 import { loadProfile } from '../../lib/projects/projectProfiles.js';
 import { PROJECT_DEPLOY_TEXT } from '../../lib/constants.js';
-import { commands } from '../../lang/en.js';
+import { commands, lib } from '../../lang/en.js';
+import { confirmSensitiveAccountOperation } from '../../lib/sensitiveAccount.js';
 import {
   handleProjectDeploy,
   validateBuildIdForDeploy,
@@ -65,6 +66,7 @@ async function handler(
     deployLatestBuild: deployLatestBuildOption,
     profile: profileOption,
     useEnv: useEnvOption,
+    formatOutputAsJson,
     exit,
     addUsageMetadata,
     addJsonOutput,
@@ -124,6 +126,12 @@ async function handler(
   if (accountType) {
     addUsageMetadata({ type: accountType });
   }
+
+  await confirmSensitiveAccountOperation({
+    accountId: targetAccountId,
+    operation: lib.sensitiveAccount.operations.projectDeploy,
+    formatOutputAsJson,
+  });
 
   let projectName = projectOption;
 

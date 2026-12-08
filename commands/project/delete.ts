@@ -11,7 +11,7 @@ import { logError } from '../../lib/errorHandlers/index.js';
 import { EXIT_CODES } from '../../lib/enums/exitCodes.js';
 import { renderInline } from '../../ui/render.js';
 import { getWarningBox } from '../../ui/components/StatusMessageBoxes.js';
-import { commands } from '../../lang/en.js';
+import { commands, lib } from '../../lang/en.js';
 import { isLegacyProject } from '@hubspot/project-parsing-lib/projects';
 import { isPromptExitError } from '../../lib/errors/PromptExitError.js';
 import {
@@ -20,7 +20,12 @@ import {
   deleteDeployedComponents,
   confirmDeletion,
   handleProjectDeletion,
+  warnIfProjectHasInstalls,
 } from '../../lib/projects/delete.js';
+import {
+  confirmSensitiveAccountOperation,
+  isSensitiveAccount,
+} from '../../lib/sensitiveAccount.js';
 
 const command = 'delete';
 const describe = commands.project.delete.describe;
@@ -54,7 +59,13 @@ async function handler(
     const { platformVersion, hasUnifiedComponents, projectId } =
       await checkDeployedComponents(derivedAccountId, projectName);
 
-    if (!force) {
+    if (isSensitiveAccount(derivedAccountId)) {
+      await warnIfProjectHasInstalls(derivedAccountId, projectId);
+      await confirmSensitiveAccountOperation({
+        accountId: derivedAccountId,
+        operation: lib.sensitiveAccount.operations.projectDelete,
+      });
+    } else if (!force) {
       await confirmDeletion(projectName, derivedAccountId, projectId);
     }
 

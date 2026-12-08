@@ -45,6 +45,7 @@ vi.mock('../ui/logger.js', () => ({
     log: vi.fn(),
     error: vi.fn(),
     success: vi.fn(),
+    warn: vi.fn(),
   },
 }));
 
@@ -568,6 +569,99 @@ describe('lib/accountAuth', () => {
         });
 
         expect(result).toBeNull();
+      });
+    });
+
+    describe('sensitive flag', () => {
+      const mockSensitiveAccountConfig: PersonalAccessKeyConfigAccount = {
+        ...mockAccountConfig,
+        sensitive: true,
+      };
+
+      it('should flag the account as sensitive when sensitive is true', async () => {
+        const result = await authenticateNewAccount({
+          env: 'prod' as Environment,
+          providedPersonalAccessKey: 'test-key',
+          accountId: 123456,
+          sensitive: true,
+        });
+
+        expect(mockedUpdateConfigAccount).toHaveBeenCalledWith(
+          mockSensitiveAccountConfig
+        );
+        expect(result).toEqual(mockSensitiveAccountConfig);
+      });
+
+      it('should not flag the account when sensitive is not provided', async () => {
+        const result = await authenticateNewAccount({
+          env: 'prod' as Environment,
+          providedPersonalAccessKey: 'test-key',
+          accountId: 123456,
+        });
+
+        expect(mockedUpdateConfigAccount).not.toHaveBeenCalled();
+        expect(result?.sensitive).toBeUndefined();
+      });
+
+      it('should keep the flag on an already sensitive account when sensitive is not provided', async () => {
+        mockedUpdateConfigWithAccessToken.mockResolvedValue(
+          mockSensitiveAccountConfig
+        );
+
+        const result = await authenticateNewAccount({
+          env: 'prod' as Environment,
+          providedPersonalAccessKey: 'test-key',
+          accountId: 123456,
+        });
+
+        expect(mockedUpdateConfigAccount).not.toHaveBeenCalled();
+        expect(result).toEqual(mockSensitiveAccountConfig);
+      });
+
+      it('should not rewrite the config when the account is already sensitive', async () => {
+        mockedUpdateConfigWithAccessToken.mockResolvedValue(
+          mockSensitiveAccountConfig
+        );
+
+        await authenticateNewAccount({
+          env: 'prod' as Environment,
+          providedPersonalAccessKey: 'test-key',
+          accountId: 123456,
+          sensitive: true,
+        });
+
+        expect(mockedUpdateConfigAccount).not.toHaveBeenCalled();
+      });
+
+      it('should do nothing when sensitive is false and the account is not sensitive', async () => {
+        await authenticateNewAccount({
+          env: 'prod' as Environment,
+          providedPersonalAccessKey: 'test-key',
+          accountId: 123456,
+          sensitive: false,
+        });
+
+        expect(mockedUpdateConfigAccount).not.toHaveBeenCalled();
+        expect(mockedUiLogger.warn).not.toHaveBeenCalled();
+      });
+
+      it('should keep the flag and warn when sensitive is false on a sensitive account', async () => {
+        mockedUpdateConfigWithAccessToken.mockResolvedValue(
+          mockSensitiveAccountConfig
+        );
+
+        const result = await authenticateNewAccount({
+          env: 'prod' as Environment,
+          providedPersonalAccessKey: 'test-key',
+          accountId: 123456,
+          sensitive: false,
+        });
+
+        expect(mockedUpdateConfigAccount).not.toHaveBeenCalled();
+        expect(mockedUiLogger.warn).toHaveBeenCalledWith(
+          commands.account.subcommands.auth.warnings.sensitiveFlagKept(123456)
+        );
+        expect(result).toEqual(mockSensitiveAccountConfig);
       });
     });
   });

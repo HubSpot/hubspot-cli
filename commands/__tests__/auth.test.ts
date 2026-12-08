@@ -2,11 +2,18 @@ import yargs, { Argv } from 'yargs';
 import * as configLib from '@hubspot/local-dev-lib/config';
 import { addConfigOptions, addTestingOptions } from '../../lib/commonOpts.js';
 import { commands } from '../../lang/en.js';
+import { promptUser } from '../../lib/prompts/promptUtils.js';
+import { setAsDefaultAccountPrompt } from '../../lib/prompts/setAsDefaultAccountPrompt.js';
+import { authenticateWithOauth } from '../../lib/oauth.js';
 import authCommand from '../auth.js';
 
 vi.mock('../../lib/commonOpts');
 vi.mock('@hubspot/local-dev-lib/config');
 vi.mock('../../lib/usageTracking.js');
+vi.mock('../../lib/prompts/promptUtils.js');
+vi.mock('../../lib/prompts/setAsDefaultAccountPrompt.js');
+vi.mock('../../lib/oauth.js');
+vi.mock('../../lib/errorHandlers/index.js');
 
 const optionsSpy = vi
   .spyOn(mockYargs, 'options')
@@ -14,6 +21,12 @@ const optionsSpy = vi
 const mockedGlobalConfigFileExists = vi.mocked(
   configLib.globalConfigFileExists
 );
+const mockedGetConfigAccountIfExists = vi.mocked(
+  configLib.getConfigAccountIfExists
+);
+const mockedPromptUser = vi.mocked(promptUser);
+const mockedSetAsDefaultAccountPrompt = vi.mocked(setAsDefaultAccountPrompt);
+const mockedAuthenticateWithOauth = vi.mocked(authenticateWithOauth);
 const processExitSpy = vi.spyOn(process, 'exit');
 
 describe('commands/auth', () => {
@@ -67,6 +80,62 @@ describe('commands/auth', () => {
         expect.stringContaining(commands.auth.logs.deprecated)
       );
       expect(mockUiLogger.error).toHaveBeenCalled();
+    });
+  });
+
+  describe('handler with oauth2', () => {
+    const oauthArgs = {
+      _: ['auth'],
+      authType: 'oauth2',
+      config: '/path/to/hubspot.config.yml',
+      disableTracking: true,
+      exit: vi.fn(),
+    } as unknown as Parameters<typeof authCommand.handler>[0];
+
+    beforeEach(() => {
+      mockedPromptUser.mockResolvedValue({
+        name: 'oauth-account',
+        accountId: 123456,
+        clientId: 'client-id',
+        clientSecret: 'client-secret',
+        scopes: ['content'],
+      });
+      mockedAuthenticateWithOauth.mockResolvedValue(undefined);
+      mockedSetAsDefaultAccountPrompt.mockResolvedValue(true);
+      mockedGetConfigAccountIfExists.mockReturnValue(undefined);
+    });
+
+    it('should keep the sensitive flag of an account that is already in the config', async () => {
+      mockedGetConfigAccountIfExists.mockReturnValue({
+        accountId: 123456,
+        sensitive: true,
+      } as ReturnType<typeof configLib.getConfigAccountIfExists>);
+
+      await authCommand.handler(oauthArgs);
+
+      expect(mockedAuthenticateWithOauth).toHaveBeenCalledWith(
+        expect.objectContaining({ accountId: 123456, sensitive: true })
+      );
+    });
+
+    it('should not flag an account that is not sensitive', async () => {
+      await authCommand.handler(oauthArgs);
+
+      expect(mockedAuthenticateWithOauth).toHaveBeenCalledWith(
+        expect.objectContaining({ accountId: 123456, sensitive: undefined })
+      );
+    });
+
+    it('should authenticate without the flag when the config cannot be read', async () => {
+      mockedGetConfigAccountIfExists.mockImplementation(() => {
+        throw new Error('No config');
+      });
+
+      await authCommand.handler(oauthArgs);
+
+      expect(mockedAuthenticateWithOauth).toHaveBeenCalledWith(
+        expect.objectContaining({ accountId: 123456, sensitive: undefined })
+      );
     });
   });
 

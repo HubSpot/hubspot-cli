@@ -52,7 +52,8 @@ import {
   isUnifiedAccount,
 } from '../../../lib/accountTypes.js';
 import { uiLogger } from '../../../lib/ui/logger.js';
-import { commands } from '../../../lang/en.js';
+import { commands, lib } from '../../../lang/en.js';
+import { confirmSensitiveAccountOperation } from '../../../lib/sensitiveAccount.js';
 import LocalDevWebsocketServer from '../../../lib/projects/localDev/LocalDevWebsocketServer.js';
 import { isLocalDevRunning } from '../../../lib/projects/localDev/helpers/process.js';
 import {
@@ -156,6 +157,18 @@ export async function unifiedProjectDevFlow({
     );
   }
 
+  let sensitiveDevConfirmed = false;
+  const confirmSensitiveDev = async (): Promise<void> => {
+    if (sensitiveDevConfirmed) {
+      return;
+    }
+    await confirmSensitiveAccountOperation({
+      accountId: targetProjectAccountId,
+      operation: lib.sensitiveAccount.operations.projectDev,
+    });
+    sensitiveDevConfirmed = true;
+  };
+
   let targetTestingAccountId = providedTargetTestingAccountId;
 
   // Temporarily removing logic to use profile account as testing account
@@ -221,6 +234,7 @@ export async function unifiedProjectDevFlow({
         }
       } else if (devAccountPromptResponse.createNestedAccount) {
         // Create a new developer test account and automatically add it to the CLI config
+        await confirmSensitiveDev();
         try {
           targetTestingAccountId = await createDeveloperTestAccountForLocalDev(
             targetProjectAccountId,
@@ -246,6 +260,7 @@ export async function unifiedProjectDevFlow({
         sandboxAccountPromptResponse.targetAccountId || undefined;
 
       if (sandboxAccountPromptResponse.createNestedAccount) {
+        await confirmSensitiveDev();
         try {
           targetTestingAccountId = await createSandboxForLocalDev(
             targetProjectAccountId,
@@ -269,6 +284,8 @@ export async function unifiedProjectDevFlow({
       )
     );
   }
+
+  await confirmSensitiveDev();
 
   // Check if project exists in HubSpot
   const { projectExists, project: uploadedProject } = await ensureProjectExists(

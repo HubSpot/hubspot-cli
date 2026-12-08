@@ -12,6 +12,8 @@ import {
 import * as projectUtils from '../../../../lib/projects/config.js';
 import * as promptUtils from '../../../../lib/prompts/promptUtils.js';
 import { EXIT_CODES } from '../../../../lib/enums/exitCodes.js';
+import { lib } from '../../../../lang/en.js';
+import { confirmSensitiveAccountOperation } from '../../../../lib/sensitiveAccount.js';
 import { mockHubSpotHttpError } from '../../../../lib/testUtils.js';
 import { PromptExitError } from '../../../../lib/errors/PromptExitError.js';
 import projectReleaseCreateCommand, {
@@ -29,6 +31,7 @@ vi.mock('../../../../lib/projects/config');
 vi.mock('../../../../lib/prompts/promptUtils');
 vi.mock('../../../../lib/projects/upload.js');
 vi.mock('../../../../lib/projects/release.js');
+vi.mock('../../../../lib/sensitiveAccount.js');
 
 const getProjectConfigSpy = vi.spyOn(projectUtils, 'getProjectConfig');
 const resolveBuildIdSpy = vi.spyOn(releaseLib, 'resolveBuildId');
@@ -40,6 +43,9 @@ const executeReleaseSpy = vi.spyOn(releaseLib, 'executeRelease');
 const handleProjectUploadSpy = vi.spyOn(uploadUtils, 'handleProjectUpload');
 const confirmPromptSpy = vi.spyOn(promptUtils, 'confirmPrompt');
 const processExitSpy = vi.spyOn(process, 'exit');
+const mockedConfirmSensitiveAccountOperation = vi.mocked(
+  confirmSensitiveAccountOperation
+);
 
 const optionsSpy = vi
   .spyOn(yargs as Argv, 'options')
@@ -85,6 +91,7 @@ describe('commands/project/release/create', () => {
     confirmPromptSpy.mockResolvedValue(true);
     // @ts-expect-error Mock implementation
     processExitSpy.mockImplementation(() => {});
+    mockedConfirmSensitiveAccountOperation.mockResolvedValue(undefined);
   });
 
   describe('command', () => {
@@ -129,6 +136,44 @@ describe('commands/project/release/create', () => {
   });
 
   describe('handler', () => {
+    it('should confirm on the account before looking up a build', async () => {
+      await projectReleaseCreateCommand.handler(args);
+
+      expect(mockedConfirmSensitiveAccountOperation).toHaveBeenCalledWith({
+        accountId: args.derivedAccountId,
+        operation: lib.sensitiveAccount.operations.projectReleaseCreate,
+        formatOutputAsJson: false,
+      });
+    });
+
+    it('should not look up a build or upload when the confirmation is declined', async () => {
+      mockedConfirmSensitiveAccountOperation.mockRejectedValue(
+        new PromptExitError(lib.sensitiveAccount.cancelled, EXIT_CODES.SUCCESS)
+      );
+
+      await projectReleaseCreateCommand.handler(args);
+
+      expect(resolveBuildIdSpy).not.toHaveBeenCalled();
+      expect(handleProjectUploadSpy).not.toHaveBeenCalled();
+      expect(processExitSpy).toHaveBeenCalledWith(EXIT_CODES.SUCCESS);
+    });
+
+    it('should not look up a build when the confirmation cannot be prompted', async () => {
+      mockedConfirmSensitiveAccountOperation.mockRejectedValue(
+        new PromptExitError(
+          lib.sensitiveAccount.errors.confirmationRequired(
+            args.derivedAccountId
+          ),
+          EXIT_CODES.ERROR
+        )
+      );
+
+      await projectReleaseCreateCommand.handler(args);
+
+      expect(resolveBuildIdSpy).not.toHaveBeenCalled();
+      expect(processExitSpy).toHaveBeenCalledWith(EXIT_CODES.ERROR);
+    });
+
     it('should get the project config', async () => {
       await projectReleaseCreateCommand.handler(args);
       expect(getProjectConfigSpy).toHaveBeenCalledTimes(1);

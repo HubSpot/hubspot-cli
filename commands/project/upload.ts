@@ -37,6 +37,7 @@ import { makeYargsBuilder } from '../../lib/yargsUtils.js';
 import { projectProfilePrompt } from '../../lib/prompts/projectProfilePrompt.js';
 import { uiDeprecatedTag } from '../../lib/ui/index.js';
 import { showMcpPromotionNudge } from '../../lib/mcp/promotion.js';
+import { confirmSensitiveAccountOperation } from '../../lib/sensitiveAccount.js';
 import { logLinkHintBeforeProjectCommand } from '../../lib/link/linkUtils.js';
 import { PLATFORM_VERSIONS } from '@hubspot/project-parsing-lib/constants';
 
@@ -170,6 +171,16 @@ async function handler(
   addUsageMetadata({
     type: accountType!,
     assetType: projectConfig.platformVersion,
+  });
+
+  const sensitiveOperation = skipAutoDeploy
+    ? lib.sensitiveAccount.operations.projectUpload
+    : lib.sensitiveAccount.operations.projectUploadAndDeploy;
+
+  await confirmSensitiveAccountOperation({
+    accountId: targetAccountId!,
+    operation: sensitiveOperation,
+    formatOutputAsJson,
   });
 
   if (!resolvedViaProfile) {

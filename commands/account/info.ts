@@ -27,7 +27,7 @@ import { renderList } from '../../ui/render.js';
 const describe = commands.account.subcommands.info.describe;
 const command = 'info [account]';
 
-type AccountInfoArgs = CommonArgs & ConfigArgs;
+export type AccountInfoArgs = CommonArgs & ConfigArgs;
 
 function logLinkedAccountInfo(
   hsSettingsPath: string,
@@ -101,6 +101,9 @@ async function handler(
     uiLogger.log('');
     uiLogger.log(commands.account.subcommands.info.name(name!));
     uiLogger.log(commands.account.subcommands.info.accountId(derivedAccountId));
+    if (config.sensitive) {
+      uiLogger.log(commands.account.subcommands.info.sensitive);
+    }
     uiLogger.log(commands.account.subcommands.info.scopeGroups);
     renderList(scopeGroups);
   } else {

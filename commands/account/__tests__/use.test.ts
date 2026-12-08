@@ -3,6 +3,7 @@ import yargs, { Argv, ArgumentsCamelCase } from 'yargs';
 import * as configLib from '@hubspot/local-dev-lib/config';
 import * as defaultAccountOverrideLib from '@hubspot/local-dev-lib/config/defaultAccountOverride';
 import * as hsSettingsLib from '@hubspot/local-dev-lib/config/hsSettings';
+import { HubSpotConfigAccount } from '@hubspot/local-dev-lib/types/Accounts';
 import * as usageTrackingLib from '../../../lib/usageTracking.js';
 import type { UsageTrackingArgs } from '../../../types/Yargs.js';
 import { uiLogger } from '../../../lib/ui/logger.js';
@@ -246,6 +247,41 @@ describe('commands/account/use', () => {
 
         expect(selectAccountFromConfigSpy).toHaveBeenCalled();
         expect(setConfigAccountAsDefaultSpy).toHaveBeenCalledWith('888888');
+      });
+    });
+
+    describe('sensitive account', () => {
+      it('should warn when the new default account is sensitive', async () => {
+        args.account = '123456';
+        const account = {
+          accountId: 123456,
+          name: 'Test Account',
+          sensitive: true,
+        } as HubSpotConfigAccount;
+        getConfigAccountIfExistsSpy.mockReturnValue(account);
+        getConfigAccountByIdSpy.mockReturnValue(account);
+
+        await accountUseCommand.handler(args);
+
+        expect(uiLogger.warn).toHaveBeenCalledWith(
+          commands.account.subcommands.use.sensitiveAccountWarning(
+            'Test Account'
+          )
+        );
+      });
+
+      it('should not warn when the new default account is not sensitive', async () => {
+        args.account = '123456';
+        const account = {
+          accountId: 123456,
+          name: 'Test Account',
+        } as HubSpotConfigAccount;
+        getConfigAccountIfExistsSpy.mockReturnValue(account);
+        getConfigAccountByIdSpy.mockReturnValue(account);
+
+        await accountUseCommand.handler(args);
+
+        expect(uiLogger.warn).not.toHaveBeenCalled();
       });
     });
 

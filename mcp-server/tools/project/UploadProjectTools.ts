@@ -9,7 +9,11 @@ import { getAllHsProfiles } from '@hubspot/project-parsing-lib/profiles';
 import { getProjectConfig } from '../../../lib/projects/config.js';
 import { McpToolResponse } from '../../types.js';
 import { Tool, ToolExtra } from '../../Tool.js';
-import { absoluteProjectPath, confirmProductionAccount } from './constants.js';
+import {
+  absoluteProjectPath,
+  accountToChange,
+  confirmProductionAccount,
+} from './constants.js';
 import {
   formatErrorTextContents,
   formatTextContent,
@@ -26,6 +30,11 @@ import {
   confirmProductionTargets,
   setTargetAccount,
 } from './productionConfirmation.js';
+import {
+  chooseAccountWhenDefaultIsSensitive,
+  refuseSensitiveTargets,
+  rejectAccountForProfileProject,
+} from './sensitiveAccountGuard.js';
 
 const inputSchema = {
   absoluteProjectPath,
@@ -39,6 +48,7 @@ const inputSchema = {
     .describe(
       'The profile to use for the upload. Only set this when the user names a profile. If it is omitted and the project uses profiles, the tool asks the user to choose one. NEVER automatically choose a profile based on files you see. Profile files have the format: "hsprofile.<profile>.json".'
     ),
+  account: accountToChange,
   confirmProductionAccount,
 };
 
@@ -59,6 +69,7 @@ export class UploadProjectTools extends Tool<InputSchemaType> {
       absoluteProjectPath,
       profile,
       uploadMessage,
+      account,
       confirmProductionAccount,
     }: InputSchemaType,
     extra?: ToolExtra
@@ -67,46 +78,80 @@ export class UploadProjectTools extends Tool<InputSchemaType> {
 
     const { projectDir, projectConfig } = getProjectConfig(absoluteProjectPath);
 
+    const profiles =
+      account || !profile
+        ? await getAllHsProfiles(path.join(projectDir, projectConfig.srcDir))
+        : [];
+
+    if (account && profiles.length > 0) {
+      return rejectAccountForProfileProject(this.logger, {
+        toolName,
+        canSelectProfile: true,
+      });
+    }
+
     let selectedProfile = profile;
 
-    if (!selectedProfile) {
-      const profiles = await getAllHsProfiles(
-        path.join(projectDir, projectConfig.srcDir)
-      );
+    if (!selectedProfile && profiles.length > 0) {
+      const options = profiles.map(profileName => ({
+        value: profileName,
+        label: generateProfilePromptOption(
+          projectDir,
+          projectConfig,
+          profileName
+        ).name,
+      }));
 
-      if (profiles.length > 0) {
-        const options = profiles.map(profileName => ({
-          value: profileName,
-          label: generateProfilePromptOption(
-            projectDir,
-            projectConfig,
-            profileName
-          ).name,
-        }));
+      selectedProfile = await elicitSelection(this.mcpServer, this.logger, {
+        message: 'Select the profile to use for the upload.',
+        title: 'Project profile',
+        options,
+      });
 
-        selectedProfile = await elicitSelection(this.mcpServer, this.logger, {
-          message: 'Select the profile to use for the upload.',
-          title: 'Project profile',
-          options,
-        });
-
-        if (!selectedProfile) {
-          return formatErrorTextContents(
-            `Several profiles are available. Ask the user which to use, then call ${toolName} again with the profile argument set to one of these profile names: ${options
-              .map(option => option.value)
-              .join(', ')}. The profiles target these accounts: ${options
-              .map(option => option.label)
-              .join(', ')}.`
-          );
-        }
+      if (!selectedProfile) {
+        return formatErrorTextContents(
+          `Several profiles are available. Ask the user which to use, then call ${toolName} again with the profile argument set to one of these profile names: ${options
+            .map(option => option.value)
+            .join(', ')}. The profiles target these accounts: ${options
+            .map(option => option.label)
+            .join(', ')}.`
+        );
       }
     }
 
-    const targets = await discoverAccountTargets({
+    const discoveredTargets = await discoverAccountTargets({
       projectDir,
       projectConfig,
       profileName: selectedProfile,
+      explicitAccount: account,
+      skipSensitiveRecommendation: true,
     });
+
+    const choice = await chooseAccountWhenDefaultIsSensitive(
+      this.mcpServer,
+      this.logger,
+      {
+        targets: discoveredTargets,
+        action: `Upload ${projectConfig.name}`,
+        toolName,
+      }
+    );
+
+    if ('response' in choice) {
+      return choice.response;
+    }
+
+    const { targets } = choice;
+
+    const sensitiveResponse = await refuseSensitiveTargets(this.logger, {
+      targets,
+      action: `Upload ${projectConfig.name}`,
+      toolName,
+    });
+
+    if (sensitiveResponse) {
+      return sensitiveResponse;
+    }
 
     const blockedResponse = await confirmProductionTargets(
       this.mcpServer,
@@ -165,7 +210,7 @@ export class UploadProjectTools extends Tool<InputSchemaType> {
       {
         title: 'Upload HubSpot Project',
         description:
-          'DO NOT run this tool unless the user specifies they would like to upload the project, it is potentially destructive. Uploads the HubSpot project in current working directory.  If the project does not exist, it will be created. MUST be ran from within the project directory. IMPORTANT: Uploading a project does NOT automatically make cards live or visible to users. Cards must be manually added to a view in HubSpot after upload to become visible. Uploads to production accounts require confirmation from the user. If you do not know the project path, use the find-projects tool first to locate HubSpot projects in the workspace.',
+          'DO NOT run this tool unless the user specifies they would like to upload the project, it is potentially destructive. Uploads the HubSpot project in current working directory.  If the project does not exist, it will be created. MUST be ran from within the project directory. IMPORTANT: Uploading a project does NOT automatically make cards live or visible to users. Cards must be manually added to a view in HubSpot after upload to become visible. Uploads to production accounts require confirmation from the user. Accounts marked sensitive are never changed by this tool. If the default account is marked sensitive, the tool asks the user to choose a different account. If the chosen account is marked sensitive, the tool refuses and the user must run the hs command in their own terminal. If you do not know the project path, use the find-projects tool first to locate HubSpot projects in the workspace.',
         inputSchema,
         outputSchema: ProjectUploadSchema.shape,
         annotations: {

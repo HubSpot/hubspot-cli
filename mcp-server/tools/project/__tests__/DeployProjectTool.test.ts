@@ -11,10 +11,12 @@ import { getProjectConfig } from '../../../../lib/projects/config.js';
 import { discoverAccountTargets } from '../../../../lib/accountTargetDiscovery.js';
 import { getConfigAccountIfExists } from '@hubspot/local-dev-lib/config';
 import { MCP_ELICITATION_TIMEOUT } from '../../../../lib/constants.js';
+import { ACCOUNT_TARGET_SELECTION_SOURCES } from '../../../../types/AccountTargets.js';
 import {
   MOCK_PRODUCTION_TARGET,
   MOCK_SANDBOX_TARGET,
   getMockConfigAccount,
+  getMockSensitiveConfigAccount,
 } from '../../../../lib/testUtils.js';
 
 vi.mock('@modelcontextprotocol/sdk/server/mcp.js');
@@ -299,6 +301,8 @@ describe('mcp-server/tools/project/DeployProject', () => {
       expect(mockDiscoverAccountTargets).toHaveBeenCalledWith({
         projectDir: '/test/project',
         projectConfig: expect.objectContaining({ name: 'test-project' }),
+        explicitAccount: undefined,
+        skipSensitiveRecommendation: true,
       });
       expect(mockRunCommandInDir).toHaveBeenCalledTimes(2);
       const [listBuildsCall, deployCall] = mockRunCommandInDir.mock.calls;
@@ -351,6 +355,177 @@ describe('mcp-server/tools/project/DeployProject', () => {
         tool.handler({ ...baseInput, buildNumber: 123 })
       ).rejects.toThrow('Unable to locate a project configuration file');
       expect(mockRunCommandInDir).not.toHaveBeenCalled();
+    });
+
+    describe('account argument', () => {
+      beforeEach(() => {
+        mockRunCommandInDir.mockResolvedValue({ stdout: '', stderr: '' });
+      });
+
+      it('should reject the account argument when the project uses profiles', async () => {
+        mockDiscoverAccountTargets.mockResolvedValue({
+          candidates: [
+            {
+              ...MOCK_SANDBOX_TARGET,
+              source: ACCOUNT_TARGET_SELECTION_SOURCES.PROFILE,
+              profileName: 'dev',
+            },
+          ],
+        });
+
+        const result = await tool.handler({
+          ...baseInput,
+          buildNumber: 123,
+          account: '222',
+        });
+
+        expect(result.isError).toBe(true);
+        expect(result.content[0].text).toContain('This project uses profiles');
+        expect(mockRunCommandInDir).not.toHaveBeenCalled();
+      });
+
+      it('should use the account argument when the project does not use profiles', async () => {
+        await tool.handler({ ...baseInput, buildNumber: 123, account: '222' });
+
+        expect(mockDiscoverAccountTargets).toHaveBeenCalledWith(
+          expect.objectContaining({ explicitAccount: '222' })
+        );
+        expect(mockRunCommandInDir).toHaveBeenCalledTimes(1);
+      });
+    });
+
+    describe('sensitive account', () => {
+      beforeEach(() => {
+        vi.mocked(getConfigAccountIfExists).mockImplementation(
+          getMockSensitiveConfigAccount
+        );
+        mockDiscoverAccountTargets.mockResolvedValue({
+          candidates: [MOCK_PRODUCTION_TARGET],
+          recommended: MOCK_PRODUCTION_TARGET,
+        });
+        mockRunCommandInDir.mockResolvedValue({ stdout: '', stderr: '' });
+      });
+
+      it('should refuse without running the deploy when the target account is sensitive', async () => {
+        const result = await tool.handler({ ...baseInput, buildNumber: 123 });
+
+        expect(mockRunCommandInDir).not.toHaveBeenCalled();
+        expect(result.isError).toBe(true);
+        expect(result.content[0].text).toContain(
+          'Deploy build #123 targets sensitive account Prod Portal [standard] (111), so deploy-project did not run'
+        );
+        expect(result.structuredContent).toBeUndefined();
+      });
+
+      it('should refuse without listing builds when no build number is given', async () => {
+        const result = await tool.handler(baseInput);
+
+        expect(mockRunCommandInDir).not.toHaveBeenCalled();
+        expect(result.isError).toBe(true);
+        expect(result.content[0].text).toContain(
+          'so deploy-project did not run'
+        );
+      });
+
+      it('should log the refusal', async () => {
+        await tool.handler({ ...baseInput, buildNumber: 123 });
+
+        expect(mockLogger.error).toHaveBeenCalledWith(
+          'deploy-project',
+          expect.stringContaining('sensitive account')
+        );
+      });
+
+      it('should not ask the client to confirm', async () => {
+        vi.mocked(mockMcpServer.server.getClientCapabilities).mockReturnValue({
+          elicitation: { form: {} },
+        });
+
+        await tool.handler({ ...baseInput, buildNumber: 123 });
+
+        expect(mockMcpServer.server.elicitInput).not.toHaveBeenCalled();
+      });
+
+      it('should pass the account argument to discovery as the explicit account', async () => {
+        await tool.handler({ ...baseInput, buildNumber: 123, account: '111' });
+
+        expect(mockDiscoverAccountTargets).toHaveBeenCalledWith(
+          expect.objectContaining({
+            explicitAccount: '111',
+            skipSensitiveRecommendation: true,
+          })
+        );
+      });
+
+      it('should still refuse when the model sets confirmProductionAccount', async () => {
+        const result = await tool.handler({
+          ...baseInput,
+          buildNumber: 123,
+          confirmProductionAccount: true,
+        });
+
+        expect(mockRunCommandInDir).not.toHaveBeenCalled();
+        expect(result.isError).toBe(true);
+      });
+    });
+
+    describe('sensitive default account', () => {
+      beforeEach(() => {
+        vi.mocked(getConfigAccountIfExists).mockImplementation(
+          getMockSensitiveConfigAccount
+        );
+        mockDiscoverAccountTargets.mockResolvedValue({
+          candidates: [MOCK_PRODUCTION_TARGET, MOCK_SANDBOX_TARGET],
+          skippedSensitive: MOCK_PRODUCTION_TARGET,
+        });
+        mockRunCommandInDir.mockResolvedValue({ stdout: '', stderr: '' });
+        vi.mocked(mockMcpServer.server.getClientCapabilities).mockReturnValue({
+          elicitation: { form: {} },
+        });
+        vi.mocked(mockMcpServer.server.elicitInput).mockResolvedValue({
+          action: 'accept',
+          content: { account: '222' },
+        });
+      });
+
+      it('should deploy to the account the user picks instead', async () => {
+        await tool.handler({ ...baseInput, buildNumber: 123 });
+
+        expect(mockMcpServer.server.elicitInput).toHaveBeenCalledWith(
+          expect.objectContaining({
+            message: expect.stringContaining(
+              'Deploy build #123 would use sensitive account Prod Portal [standard] (111)'
+            ),
+          }),
+          { timeout: MCP_ELICITATION_TIMEOUT }
+        );
+        expect(mockRunCommandInDir).toHaveBeenCalledTimes(1);
+        expect(mockRunCommandInDir.mock.calls[0][1].args).toEqual(
+          expect.arrayContaining(['deploy', '--account', '222'])
+        );
+      });
+
+      it('should not deploy when the user does not pick an account', async () => {
+        vi.mocked(mockMcpServer.server.elicitInput).mockResolvedValue({
+          action: 'cancel',
+        });
+
+        const result = await tool.handler({ ...baseInput, buildNumber: 123 });
+
+        expect(mockRunCommandInDir).not.toHaveBeenCalled();
+        expect(result.isError).toBe(true);
+      });
+
+      it('should ask for the account argument when the client cannot elicit', async () => {
+        vi.mocked(mockMcpServer.server.getClientCapabilities).mockReturnValue(
+          {}
+        );
+
+        const result = await tool.handler({ ...baseInput, buildNumber: 123 });
+
+        expect(mockRunCommandInDir).not.toHaveBeenCalled();
+        expect(result.content[0].text).toContain('account argument');
+      });
     });
 
     describe('production confirmation', () => {

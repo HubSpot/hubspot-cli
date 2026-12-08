@@ -17,6 +17,7 @@ import {
   MOCK_PRODUCTION_TARGET,
   MOCK_SANDBOX_TARGET,
   getMockConfigAccount,
+  getMockSensitiveConfigAccount,
 } from '../../../../lib/testUtils.js';
 
 vi.mock('@modelcontextprotocol/sdk/server/mcp.js');
@@ -298,6 +299,46 @@ describe('mcp-server/tools/project/UploadProjectTools', () => {
       expect(result.structuredContent).toBeUndefined();
     });
 
+    describe('account argument', () => {
+      beforeEach(() => {
+        mockRunCommandInDir.mockResolvedValue({ stdout: '', stderr: '' });
+      });
+
+      it('should reject the account argument when the project has profiles', async () => {
+        mockGetAllHsProfiles.mockResolvedValue(['prod', 'dev']);
+
+        const result = await tool.handler({ ...input, account: '222' });
+
+        expect(result.isError).toBe(true);
+        expect(result.content[0].text).toContain('This project uses profiles');
+        expect(mockDiscoverAccountTargets).not.toHaveBeenCalled();
+        expect(mockMcpServer.server.elicitInput).not.toHaveBeenCalled();
+        expect(mockRunCommandInDir).not.toHaveBeenCalled();
+      });
+
+      it('should reject the account argument when a profile is also given', async () => {
+        mockGetAllHsProfiles.mockResolvedValue(['prod', 'dev']);
+
+        const result = await tool.handler({
+          ...input,
+          account: '222',
+          profile: 'dev',
+        });
+
+        expect(result.isError).toBe(true);
+        expect(mockRunCommandInDir).not.toHaveBeenCalled();
+      });
+
+      it('should use the account argument when the project has no profiles', async () => {
+        await tool.handler({ ...input, account: '222' });
+
+        expect(mockDiscoverAccountTargets).toHaveBeenCalledWith(
+          expect.objectContaining({ explicitAccount: '222' })
+        );
+        expect(mockRunCommandInDir).toHaveBeenCalledTimes(1);
+      });
+    });
+
     describe('profile selection', () => {
       beforeEach(() => {
         mockGetAllHsProfiles.mockResolvedValue(['prod', 'dev']);
@@ -390,6 +431,8 @@ describe('mcp-server/tools/project/UploadProjectTools', () => {
         projectDir: '/test/project',
         projectConfig: expect.objectContaining({ name: 'test-project' }),
         profileName: undefined,
+        explicitAccount: undefined,
+        skipSensitiveRecommendation: true,
       });
       expect(mockRunCommandInDir).toHaveBeenCalledTimes(1);
       expect(mockRunCommandInDir.mock.calls[0][1].args).toEqual(
@@ -559,6 +602,132 @@ describe('mcp-server/tools/project/UploadProjectTools', () => {
         }),
         expect.any(Function)
       );
+    });
+
+    describe('sensitive account', () => {
+      beforeEach(() => {
+        vi.mocked(getConfigAccountIfExists).mockImplementation(
+          getMockSensitiveConfigAccount
+        );
+        mockDiscoverAccountTargets.mockResolvedValue({
+          candidates: [MOCK_PRODUCTION_TARGET],
+          recommended: MOCK_PRODUCTION_TARGET,
+        });
+        mockRunCommandInDir.mockResolvedValue({ stdout: '', stderr: '' });
+      });
+
+      it('should refuse without running the upload when the target account is sensitive', async () => {
+        const result = await tool.handler(input);
+
+        expect(mockRunCommandInDir).not.toHaveBeenCalled();
+        expect(result.isError).toBe(true);
+        expect(result.content[0].text).toContain(
+          'targets sensitive account Prod Portal [standard] (111), so upload-project did not run'
+        );
+        expect(result.structuredContent).toBeUndefined();
+      });
+
+      it('should log the refusal', async () => {
+        await tool.handler(input);
+
+        expect(mockLogger.error).toHaveBeenCalledWith(
+          'upload-project',
+          expect.stringContaining('sensitive account')
+        );
+      });
+
+      it('should not ask the client to confirm', async () => {
+        vi.mocked(mockMcpServer.server.getClientCapabilities).mockReturnValue({
+          elicitation: { form: {} },
+        });
+
+        await tool.handler(input);
+
+        expect(mockMcpServer.server.elicitInput).not.toHaveBeenCalled();
+      });
+
+      it('should pass the account argument to discovery as the explicit account', async () => {
+        await tool.handler({ ...input, account: '111' });
+
+        expect(mockDiscoverAccountTargets).toHaveBeenCalledWith(
+          expect.objectContaining({
+            explicitAccount: '111',
+            skipSensitiveRecommendation: true,
+          })
+        );
+      });
+
+      it('should still refuse when the model sets confirmProductionAccount', async () => {
+        const result = await tool.handler({
+          ...input,
+          confirmProductionAccount: true,
+        });
+
+        expect(mockRunCommandInDir).not.toHaveBeenCalled();
+        expect(result.isError).toBe(true);
+      });
+    });
+
+    describe('sensitive default account', () => {
+      beforeEach(() => {
+        vi.mocked(getConfigAccountIfExists).mockImplementation(
+          getMockSensitiveConfigAccount
+        );
+        mockDiscoverAccountTargets.mockResolvedValue({
+          candidates: [MOCK_PRODUCTION_TARGET, MOCK_SANDBOX_TARGET],
+          skippedSensitive: MOCK_PRODUCTION_TARGET,
+        });
+        mockRunCommandInDir.mockResolvedValue({ stdout: '', stderr: '' });
+        vi.mocked(mockMcpServer.server.getClientCapabilities).mockReturnValue({
+          elicitation: { form: {} },
+        });
+        vi.mocked(mockMcpServer.server.elicitInput).mockResolvedValue({
+          action: 'accept',
+          content: { account: '222' },
+        });
+      });
+
+      it('should upload to the account the user picks instead', async () => {
+        await tool.handler(input);
+
+        expect(mockMcpServer.server.elicitInput).toHaveBeenCalledWith(
+          expect.objectContaining({
+            message: expect.stringContaining(
+              'Upload test-project would use sensitive account Prod Portal [standard] (111)'
+            ),
+          }),
+          { timeout: MCP_ELICITATION_TIMEOUT }
+        );
+        expect(mockRunCommandInDir).toHaveBeenCalledTimes(1);
+        expect(mockRunCommandInDir.mock.calls[0][1].args).toEqual(
+          expect.arrayContaining(['--account', '222'])
+        );
+      });
+
+      it('should not upload when the user does not pick an account', async () => {
+        vi.mocked(mockMcpServer.server.elicitInput).mockResolvedValue({
+          action: 'decline',
+        });
+
+        const result = await tool.handler(input);
+
+        expect(mockRunCommandInDir).not.toHaveBeenCalled();
+        expect(result.isError).toBe(true);
+        expect(result.content[0].text).toContain(
+          'did not choose another account'
+        );
+      });
+
+      it('should ask for the account argument when the client cannot elicit', async () => {
+        vi.mocked(mockMcpServer.server.getClientCapabilities).mockReturnValue(
+          {}
+        );
+
+        const result = await tool.handler(input);
+
+        expect(mockRunCommandInDir).not.toHaveBeenCalled();
+        expect(result.content[0].text).toContain('account argument');
+      });
     });
 
     it('should handle very long output', async () => {

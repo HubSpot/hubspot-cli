@@ -10,6 +10,8 @@ import remove from '../account/remove.js';
 import clean from '../account/clean.js';
 import createOverride from '../account/createOverride.js';
 import removeOverride from '../account/removeOverride.js';
+import markSensitive from '../account/markSensitive.js';
+import unmarkSensitive from '../account/unmarkSensitive.js';
 import accountCommands from '../account.js';
 
 vi.mock('../account/auth');
@@ -23,6 +25,8 @@ vi.mock('../account/remove');
 vi.mock('../account/clean');
 vi.mock('../account/createOverride');
 vi.mock('../account/removeOverride');
+vi.mock('../account/markSensitive');
+vi.mock('../account/unmarkSensitive');
 vi.mock('../../lib/commonOpts');
 
 const commandSpy = vi
@@ -63,6 +67,8 @@ describe('commands/account', () => {
       clean,
       createOverride,
       removeOverride,
+      markSensitive,
+      unmarkSensitive,
     ];
 
     it('should demand the command takes one positional argument', () => {

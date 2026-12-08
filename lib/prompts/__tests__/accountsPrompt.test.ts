@@ -9,7 +9,7 @@ import {
 } from '../accountsPrompt.js';
 import { promptUser } from '../promptUtils.js';
 import { uiAccountDescription } from '../../ui/index.js';
-import { commands } from '../../../lang/en.js';
+import { commands, lib } from '../../../lang/en.js';
 
 vi.mock('../promptUtils');
 vi.mock('@hubspot/local-dev-lib/config');
@@ -54,6 +54,24 @@ describe('lib/prompts/accountsPrompt', () => {
           choices: [
             { name: 'account 111', value: 111 },
             { name: 'account 222', value: 222 },
+          ],
+        }),
+      ]);
+    });
+
+    it('should tag sensitive accounts in the choices', async () => {
+      mockedGetAllConfigAccounts.mockReturnValue([
+        mockAccounts[0],
+        { accountId: 333, sensitive: true } as HubSpotConfigAccount,
+      ]);
+
+      await selectAccountFromConfig();
+
+      expect(mockedPromptUser).toHaveBeenCalledWith([
+        expect.objectContaining({
+          choices: [
+            { name: 'account 111', value: 111 },
+            { name: `account 333 [${lib.sensitiveAccount.tag}]`, value: 333 },
           ],
         }),
       ]);
